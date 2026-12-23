@@ -1,0 +1,4 @@
+*.csv
+*.ics
+doctor-visits-backup-*
+.DS_Store

@@ -1,0 +1,276 @@
+const $ = id => document.getElementById(id), KEY = 'doctor-visits.data', TAB = 'doctor-visits.current';
+let data = { types: [], visits: [] }, typeId = null, locked = false, ready = null; // ready: a prepared backup file
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
+const fmt = s => toDate(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const fmtTime = t => toDate('2026-01-15', t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const k in props) k in n ? n[k] = props[k] : n.setAttribute(k, props[k]);
+  n.append(...kids.filter(k => k != null && k !== false && k !== '')); return n;
+}
+const button = (text, onclick, className = '') => el('button', { type: 'button', textContent: text, onclick, className });
+function problem(t) { $('problem').textContent = t; $('problem').hidden = !t; }
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    data = { types: [], visits: [] };
+    if (raw) { const d = JSON.parse(raw); if (![d.types, d.visits].every(Array.isArray)) throw 0; data = d; }
+    typeId = localStorage.getItem(TAB); locked = false;
+  } catch { locked = true; problem('Your saved appointments could not be opened. Saving is turned off so nothing gets overwritten.'); }
+}
+// Changes are made on a copy, so a failed save leaves the screen and storage in step.
+const photoIds = d => new Set(d.visits.map(x => x.photo).filter(Boolean));
+function change(fn) {
+  if (locked) return false;
+  const next = structuredClone(data); fn(next);
+  try { localStorage.setItem(KEY, JSON.stringify(next)); }
+  catch { problem('That could not be saved on this device.'); return false; }
+  const keep = photoIds(next);
+  for (const id of photoIds(data)) if (!keep.has(id)) photoDelete(id); // its record was deleted or its picture replaced
+  data = next; ready = null; $('backup').textContent = 'Save backup';
+  problem(''); draw(); return true;
+}
+function pickType(id) { typeId = id; localStorage.setItem(TAB, id); draw(); }
+
+// Picture picker for a form. Nothing is stored until the form is saved.
+function photoField(id) {
+  let kept = id || null, fresh = null, turn = 0, busy = false;
+  const img = el('img', { alt: 'Chosen picture', hidden: true }), file = el('input', { type: 'file', accept: 'image/*', hidden: true }), note = el('p', { className: 'error', role: 'alert' });
+  const pick = button('Add picture', () => file.click()), remove = button('Remove', () => { turn++; kept = fresh = null; busy = false; show(null); }, 'danger');
+  const show = url => { img.hidden = !url; if (url) img.src = url; pick.textContent = kept || fresh ? 'Change picture' : 'Add picture'; remove.hidden = !(kept || fresh); };
+  show(null);
+  if (kept) { const t = turn; thumbURL(kept).then(u => { if (t === turn) show(u); }); }
+  file.onchange = async () => {
+    const f = file.files[0]; file.value = '';
+    if (!f) return;
+    const t = ++turn; busy = true; note.textContent = ''; pick.textContent = 'Preparing…';
+    try { const p = await shrinkPhoto(f); if (t !== turn) return; fresh = p; show(jpegURL(p.thumb)); }
+    catch { if (t !== turn) return; note.textContent = 'That picture couldn’t be opened. Try another one.'; pick.textContent = kept || fresh ? 'Change picture' : 'Add picture'; }
+    busy = false;
+  };
+  return { node: el('div', { className: 'photo' }, 'Picture (optional)', el('div', {}, img, pick, remove), file, note), get kept() { return kept; }, get fresh() { return fresh; }, get busy() { return busy; } };
+}
+function thumb(id, text) {
+  const img = el('img', { alt: '' });
+  thumbURL(id).then(u => { if (u) img.src = u; });
+  return el('button', { type: 'button', className: 'thumb', ariaLabel: 'View picture', onclick: e => { e.stopPropagation(); viewPhoto(id, text); } }, img);
+}
+async function viewPhoto(id, text) {
+  const p = await photoGet(id).catch(() => null);
+  if (!p) return alert('That picture couldn’t be found on this device.');
+  const url = jpegURL(p.full);
+  $('viewer-img').src = url; $('viewer-text').textContent = text;
+  $('viewer').onclose = () => { $('viewer-img').removeAttribute('src'); URL.revokeObjectURL(url); };
+  $('viewer').showModal();
+}
+$('viewer-close').onclick = () => $('viewer').close();
+
+// Forms: fields are [key, label, input attributes]; save(values) returns an error message or nothing.
+function form(title, fields, save, { intro, saveLabel = 'Save', extra = [], more = [], close = true, photo, setup } = {}) {
+  const pic = photo === undefined ? null : photoField(photo), go = el('button', { textContent: saveLabel, className: 'primary' });
+  const inputs = {}, error = el('p', { className: 'error', role: 'alert' });
+  const f = el('form', { noValidate: true }, el('h2', { textContent: title }), intro && el('p', { className: 'muted', textContent: intro }));
+  for (const [key, label, attrs = {}] of fields) {
+    const { tag = 'input', options, ...rest } = attrs, input = el(tag, rest);
+    if (options) { input.append(...options.map(([v, t]) => el('option', { value: v, textContent: t }))); input.value = rest.value; }
+    inputs[key] = input; f.append(el('label', {}, label, input));
+  }
+  if (pic) f.append(pic.node);
+  f.append(error, el('div', { className: 'row' }, close && button('Close', () => $('dialog').close()), go), ...extra);
+  f.onsubmit = async e => {
+    e.preventDefault();
+    if (go.disabled) return;
+    if (pic?.busy) { error.textContent = 'The picture is still being prepared. Try again in a moment.'; return; }
+    const v = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value.trim()]));
+    if (!pic?.fresh) { error.textContent = save(v, pic?.kept) || ''; return; }
+    // Once Save is tapped the entry is kept, even if the window is closed while the picture is stored.
+    const id = newId(), saving = on => { go.disabled = f.inert = on; go.textContent = on ? 'Saving…' : saveLabel; };
+    saving(true);
+    try { await photoPut(id, pic.fresh); }
+    catch { saving(false); if (!$('dialog').open) $('dialog').showModal(); error.textContent = 'The picture couldn’t be saved, so nothing was saved yet. Try again, or remove the picture.'; return; }
+    saving(false);
+    const failed = save(v, id);
+    if (failed) { photoDelete(id); error.textContent = failed; if (!$('dialog').open) $('dialog').showModal(); }
+  };
+  setup?.(inputs);
+  $('dialog').replaceChildren(f, ...more);
+  $('dialog').oncancel = close ? null : e => e.preventDefault();
+  if (!$('dialog').open) $('dialog').showModal();
+  $('dialog').scrollTop = 0;
+}
+async function shareFile(file) {
+  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] });
+  const a = el('a', { href: URL.createObjectURL(file), download: file.name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+const tryShare = async (file, done) => { try { await shareFile(file); done?.(); } catch (e) { if (e.name !== 'AbortError') alert('That didn’t work. Please try again.'); } };
+
+const LINE = { autocomplete: 'off', maxLength: 120 };
+const whenText = a => `${toDate(a.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}${a.time ? `, ${fmtTime(a.time)}` : ''}`;
+const typeOf = a => data.types.find(t => t.id === a.typeId);
+const telHref = p => 'tel:' + p.replace(/[^\d+,;*#]/g, '');
+
+function typeForm(type) {
+  form(type ? `Edit ${type.name}` : 'Add a doctor or category', [
+    ['name', 'Name', { value: type?.name || '', placeholder: 'For example, Dermatologist', maxLength: 40 }],
+    ['doctor', 'Doctor’s name (optional)', { ...LINE, value: type?.doctor || '' }],
+    ['phone', 'Phone (optional)', { ...LINE, type: 'tel', value: type?.phone || '' }],
+    ['place', 'Office or address (optional)', { ...LINE, value: type?.place || '' }],
+  ], v => {
+    if (!v.name) return 'Enter a name.';
+    const id = type?.id || newId();
+    if (!change(d => { if (type) Object.assign(d.types.find(t => t.id === id), v); else d.types.push({ id, ...v }); })) return 'That could not be saved.';
+    pickType(id); $('dialog').close();
+  }, {
+    intro: type ? 'Changes to the doctor or address apply to new appointments. Ones already saved stay as they are.' : 'It gets its own button at the top.',
+    extra: type ? [el('div', { className: 'row' }, button(`Delete ${type.name}`, () => {
+      const n = data.visits.filter(a => a.typeId === type.id).length;
+      if (!confirm(`Delete ${type.name}${n ? ` and its ${n} appointment${n > 1 ? 's' : ''}` : ''}?`)) return;
+      if (change(d => { d.types = d.types.filter(t => t.id !== type.id); d.visits = d.visits.filter(a => a.typeId !== type.id); })) { $('dialog').close(); pickType('all'); }
+    }, 'danger'))] : [],
+  });
+}
+function renameAll() {
+  form('Rename this button', [['name', 'Name', { value: data.allName || 'All', maxLength: 30 }]], v => {
+    if (!change(d => { d.allName = v.name === 'All' ? '' : v.name; })) return 'That could not be saved.';
+    $('dialog').close();
+  }, { intro: 'This is the button that shows every appointment together. Leave it blank to go back to “All”.' });
+}
+function visitForm(visit) {
+  const start = visit ? typeOf(visit) : data.types.find(t => t.id === typeId) || data.types[0];
+  form(visit ? 'Edit appointment' : 'Add appointment', [
+    ['typeId', 'Type', { tag: 'select', value: start.id, options: data.types.map(t => [t.id, t.name]) }],
+    ['date', 'Date', { type: 'date', value: visit?.date || '' }],
+    ['time', 'Time (leave blank if you don’t remember)', { type: 'time', value: visit?.time || '' }],
+    ['doctor', 'Doctor’s name (optional)', { ...LINE, value: visit ? visit.doctor : start.doctor }],
+    ['place', 'Office or address (optional)', { ...LINE, value: visit ? visit.place : start.place }],
+    ['note', 'Notes (optional)', { tag: 'textarea', rows: 3, maxLength: 4000, value: visit?.note || '', placeholder: 'Reason, questions to ask, results, next steps…' }],
+  ], (v, photo) => {
+    v.time = v.time.slice(0, 5);
+    if (!validDate(v.date)) return 'Enter the date of the appointment.';
+    if (!validTime(v.time)) return 'Enter a valid time, or leave it blank.';
+    const id = visit?.id || newId();
+    if (!change(d => {
+      const next = { ...v, photo: photo || undefined };
+      if (visit) Object.assign(d.visits.find(a => a.id === id), next); else d.visits.push({ id, ...next });
+    })) return 'That could not be saved.';
+    openVisit(id);
+  }, {
+    photo: visit?.photo || null,
+    setup: f => {
+      // Fill in the chosen doctor's details unless the person has typed their own.
+      let last = start;
+      f.typeId.onchange = () => {
+        const next = data.types.find(t => t.id === f.typeId.value);
+        for (const k of ['doctor', 'place']) if (f[k].value === '' || f[k].value === last[k]) f[k].value = next[k];
+        last = next;
+      };
+    },
+    extra: visit ? [el('div', { className: 'row' }, button('Delete this appointment', () => {
+      if (confirm('Delete this appointment?') && change(d => { d.visits = d.visits.filter(a => a.id !== visit.id); })) $('dialog').close();
+    }, 'danger'))] : [],
+  });
+}
+function openVisit(id) {
+  const a = data.visits.find(a => a.id === id), type = typeOf(a), now = new Date(), stamp = `${a.date} ${a.time}`;
+  const line = (label, text) => text && el('p', { className: 'fact' }, el('small', { textContent: label }), text);
+  const box = [el('h2', { textContent: type.name }), el('p', { className: 'when', textContent: whenText(a) }), line('Doctor', a.doctor), line('Where', a.place),
+    type.phone && el('p', { className: 'fact' }, el('small', { textContent: 'Phone' }), el('a', { href: telHref(type.phone), textContent: type.phone })), line('Notes', a.note)];
+  if (a.photo) box.push(thumb(a.photo, `${type.name}, ${whenText(a)}`));
+  if (isUpcoming(a, now)) {
+    const mark = () => change(d => { d.visits.find(x => x.id === id).added = stamp; });
+    const before = googleDayBefore(a, type, now, a.time && fmtTime(a.time));
+    const link = (text, href, cls = '') => el('a', { className: `button ${cls}`, href, target: '_blank', rel: 'noopener', textContent: text, onclick: mark });
+    box.push(el('h3', { textContent: 'Calendar reminder' }),
+      a.added && el('p', { className: 'muted', textContent: a.added === stamp ? 'You opened the calendar for this appointment. Make sure you saved it there.' : 'The date or time changed after you added this to your calendar. Add it again and delete the old event.' }),
+      el('div', { className: 'row' }, link('Add to Google Calendar', googleVisit(a, type), 'primary')),
+      before && el('div', { className: 'row' }, link('Also remind me the day before', before)),
+      el('div', { className: 'row' }, button('Calendar file (Apple, Samsung)', () => tryShare(new File([makeICS(a, type)], 'appointment.ics', { type: 'text/calendar' }), mark))),
+      el('p', { className: 'muted', textContent: 'The visit type, doctor, place and time go to your calendar. Your notes and picture don’t.' }));
+  }
+  box.push(el('div', { className: 'row' }, button('Edit', () => visitForm(a)), button('Close', () => $('dialog').close())));
+  $('dialog').replaceChildren(...box.filter(Boolean));
+  if (!$('dialog').open) $('dialog').showModal();
+  $('dialog').scrollTop = 0;
+}
+
+function draw() {
+  const type = data.types.find(t => t.id === typeId) || null, now = new Date(); // null means the All view
+  const tab = (id, name, on) => { const b = button(name, () => pickType(id), on ? 'primary' : ''); b.setAttribute('aria-pressed', on); return b; };
+  $('tabs').replaceChildren(tab('all', data.allName || 'All', !type), ...data.types.map(t => tab(t.id, t.name, t === type)), button('+ Add', () => typeForm(), 'add'));
+  const add = button('Add appointment', () => visitForm(), 'primary');
+  if (type) $('head').replaceChildren(el('h1', { textContent: type.name }),
+    ...[type.doctor && el('p', { className: 'muted', textContent: type.doctor }), type.place && el('p', { className: 'muted', textContent: type.place }), type.phone && el('p', { className: 'muted' }, el('a', { href: telHref(type.phone), textContent: type.phone }))].filter(Boolean),
+    el('div', { className: 'row' }, add), el('div', { className: 'row' }, button('Rename or edit', () => typeForm(type))));
+  else $('head').replaceChildren(el('h1', { textContent: data.allName || 'Doctor Visits' }),
+    el('div', { className: 'row' }, data.types.length ? add : button('Add a doctor or category', () => typeForm(), 'primary')), el('div', { className: 'row' }, button(`Rename “${data.allName || 'All'}”`, renameAll)));
+
+  const mine = data.visits.filter(a => !type || a.typeId === type.id).sort(newest), next = mine.filter(a => isUpcoming(a, now)).reverse(), past = mine.filter(a => !isUpcoming(a, now));
+  const today = iso(now), days = a => Math.round((toDate(a.date) - toDate(today)) / 864e5);
+  $('upcoming').replaceChildren(...(next.length ? next.map(a => el('button', { type: 'button', className: 'item', onclick: () => openVisit(a.id) },
+    el('span', {}, el('b', { textContent: typeOf(a).name }), el('small', { textContent: whenText(a) }), a.doctor && el('small', { textContent: a.doctor })),
+    el('span', { className: `tag ${days(a) <= 7 ? 'soon' : 'ok'}`, textContent: days(a) === 0 ? 'Today' : days(a) === 1 ? 'Tomorrow' : `In ${days(a)} days` })))
+    : [el('p', { className: 'empty', textContent: 'No upcoming appointments.' })]));
+  $('history').replaceChildren(past.length ? el('table', {}, el('thead', {}, el('tr', {}, ...['Date', type ? 'Doctor' : 'Visit', 'Notes'].map(t => el('th', { scope: 'col', textContent: t })))),
+    el('tbody', {}, ...past.map(a => el('tr', { onclick: () => openVisit(a.id) },
+      el('td', {}, el('button', { type: 'button', textContent: fmt(a.date) }), a.time && el('small', { textContent: fmtTime(a.time) })),
+      type ? el('td', { textContent: a.doctor || '–' }) : el('td', {}, typeOf(a).name, a.doctor && el('small', { textContent: a.doctor })),
+      el('td', { className: 'note' }, a.note, a.photo && thumb(a.photo, `${typeOf(a).name}, ${whenText(a)}`))))))
+    : el('p', { className: 'empty', textContent: 'Past appointments will be listed here, newest first.' }));
+}
+
+// Phones only open the share menu right after a tap. If preparing took too long, a second tap saves the file.
+async function makeBackup() {
+  const parts = [JSON.stringify({ format: 'doctor-visits-backup', ...data }).slice(0, -1), ',"pictures":{']; let n = 0, missing = 0;
+  for (const id of photoIds(data)) {
+    const p = await photoGet(id);
+    if (!p) { missing++; continue; }
+    parts.push(new Blob([(n++ ? ',' : '') + JSON.stringify(id) + ':' + JSON.stringify({ full: await toBase64(p.full), thumb: await toBase64(p.thumb) })]));
+  }
+  return { missing, file: new File([...parts, '}}'], `doctor-visits-backup-${iso(new Date())}.txt`, { type: 'text/plain' }) };
+}
+$('backup').onclick = async () => {
+  const b = $('backup');
+  try {
+    if (!ready) { b.disabled = true; b.textContent = 'Preparing…'; ready = await makeBackup(); }
+    b.disabled = false; b.textContent = 'Save backup file';
+    const { file, missing } = ready;
+    await shareFile(file);
+    ready = null; b.textContent = 'Save backup';
+    if (missing) alert(`${missing} picture(s) couldn’t be found and aren’t in this backup.`);
+  } catch (e) {
+    b.disabled = false;
+    if (e.name === 'NotAllowedError' && ready) return alert('Your backup is ready. Tap “Save backup file” to save it.');
+    ready = null; b.textContent = 'Save backup';
+    if (e.name !== 'AbortError') alert('The backup didn’t work. Please try again.');
+  }
+};
+async function restore(text) {
+  const next = readBackup(text), pictures = JSON.parse(text).pictures || {}, had = photoIds(data), added = [];
+  if (data.visits.length && !confirm('Replace everything in the app with this backup?')) return;
+  const undo = () => added.forEach(id => { if (!had.has(id)) photoDelete(id); });
+  try {
+    for (const id of photoIds(next)) {
+      if (Object.hasOwn(pictures, id)) { await photoPut(id, { full: fromBase64(pictures[id].full), thumb: fromBase64(pictures[id].thumb) }); added.push(id); thumbs.delete(id); }
+      else if (!await photoGet(id)) for (const x of next.visits) if (x.photo === id) delete x.photo;
+    }
+  } catch { undo(); throw new Error('The pictures couldn’t be restored, so nothing was changed.'); }
+  if (!change(d => Object.assign(d, next))) { undo(); return; }
+  return `Backup restored with ${next.visits.length} appointment(s) and ${photoIds(next).size} picture(s).`;
+}
+$('csv').onclick = () => tryShare(new File([toCSV(data)], `doctor-visits-${iso(new Date())}.csv`, { type: 'text/csv' }));
+$('restore').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try { const msg = await restore(await f.text()); if (msg) alert(msg); } catch (err) { alert(err.message); }
+};
+load();
+if (!locked && !data.version) change(d => { d.version = 1; d.types.push(...STARTERS.map(name => ({ id: newId(), name, doctor: '', phone: '', place: '' }))); });
+draw();
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('dialog').open) draw(); });
+addEventListener('storage', () => { load(); draw(); });
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

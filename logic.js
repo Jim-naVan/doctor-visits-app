@@ -1,0 +1,58 @@
+// Pure date and file logic. Dates are "YYYY-MM-DD" and times "HH:MM" (or "" if unknown), in local time.
+const p2 = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+const toDate = (s, t = '12:00') => { const [y, m, d] = s.split('-').map(Number), [h, n] = t.split(':').map(Number); return new Date(y, m - 1, d, h, n); };
+const validDate = s => typeof s === 'string' && /^(19|20)\d\d-\d\d-\d\d$/.test(s) && iso(toDate(s)) === s;
+const validTime = s => s === '' || (typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s));
+const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return iso(d); };
+const STARTERS = ['Primary care', 'Dentist', 'Eye doctor', 'Gastroenterologist', 'Gynecologist'];
+
+const at = a => `${a.date}T${a.time || '00:00'}`;
+const newest = (a, b) => at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0;
+// An appointment without a time stays upcoming until the day is over.
+const isUpcoming = (a, now) => a.time ? toDate(a.date, a.time) >= now : a.date >= iso(now);
+
+const compact = s => s.replace(/[-:]/g, '');
+function span(a) { // calendar start and end: one hour, or the whole day when there is no time
+  if (!a.time) return [compact(a.date), compact(addDays(a.date, 1))];
+  const [y, m, d] = a.date.split('-').map(Number), [h, n] = a.time.split(':').map(Number), e = new Date(Date.UTC(y, m - 1, d, h + 1, n));
+  return [`${compact(a.date)}T${compact(a.time)}00`, `${e.getUTCFullYear()}${p2(e.getUTCMonth() + 1)}${p2(e.getUTCDate())}T${p2(e.getUTCHours())}${p2(e.getUTCMinutes())}00`];
+}
+// Notes are left out on purpose: only the visit type, doctor, place and time go to a calendar.
+const eventTitle = (a, type) => `${type.name} appointment${a.doctor ? ` (${a.doctor})` : ''}`;
+function google(text, dates, place) {
+  const q = new URLSearchParams({ action: 'TEMPLATE', text, dates: dates.join('/') });
+  if (place) q.set('location', place);
+  return 'https://calendar.google.com/calendar/render?' + q;
+}
+const googleVisit = (a, type) => google(eventTitle(a, type), span(a), a.place);
+// A separate event at 9 AM the day before, or null when that moment has passed.
+function googleDayBefore(a, type, now, timeText) {
+  const day = addDays(a.date, -1);
+  if (toDate(day, '09:00') <= now) return null;
+  return google(`Tomorrow${timeText ? ` at ${timeText}` : ''}: ${eventTitle(a, type)}`, span({ date: day, time: '09:00' }).map((s, i) => i ? s.replace(/T.*/, 'T093000') : s), a.place);
+}
+function makeICS(a, type, now = new Date()) {
+  const esc = s => s.replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n'), title = eventTitle(a, type), [s, e] = span(a), day = a.time ? '' : ';VALUE=DATE';
+  const alarm = t => ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(title)}`, `TRIGGER:${t}`, 'END:VALARM'];
+  const fold = line => { let out = '', size = 0; for (const c of line) { const n = new TextEncoder().encode(c).length; if (size + n > 74) { out += '\r\n '; size = 1; } out += c; size += n; } return out; };
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Doctor Visits//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT', `UID:${a.id}-${compact(at(a))}@doctor-visits`,
+    `DTSTAMP:${now.toISOString().replace(/[-:]|\.\d+/g, '')}`, `DTSTART${day}:${s}`, `DTEND${day}:${e}`, `SUMMARY:${esc(title)}`, ...(a.place ? [`LOCATION:${esc(a.place)}`] : []),
+    ...(a.time ? [...alarm('-P1D'), ...alarm('-PT2H')] : alarm('-PT15H')), 'END:VEVENT', 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
+}
+function toCSV(data) {
+  const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  return '\uFEFF' + [['Date', 'Time', 'Type', 'Doctor', 'Place', 'Notes'], ...[...data.visits].sort(newest).map(a =>
+    [a.date, a.time, data.types.find(t => t.id === a.typeId)?.name, a.doctor, a.place, a.note])].map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
+}
+function readBackup(text) {
+  const bad = () => { throw new Error('That file isn’t a backup from this app.'); };
+  let d; try { d = JSON.parse(text); } catch { bad(); }
+  if (d?.format !== 'doctor-visits-backup' || ![d.types, d.visits].every(Array.isArray)) bad();
+  const str = s => typeof s === 'string', ids = new Set(d.types.map(t => t.id));
+  const good = d.types.every(t => [t.id, t.name, t.doctor, t.phone, t.place].every(str))
+    && d.visits.every(a => [a.id, a.doctor, a.place, a.note].every(str) && ids.has(a.typeId) && validDate(a.date) && validTime(a.time) && (a.photo == null || str(a.photo)));
+  if (!good) throw new Error('That backup is damaged, so nothing was changed.');
+  return { version: 1, types: d.types, visits: d.visits, allName: str(d.allName) ? d.allName.slice(0, 30) : '' };
+}
+if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup };
