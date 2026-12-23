@@ -207,17 +207,14 @@ function draw() {
   else $('head').replaceChildren(el('h1', { textContent: data.allName || 'Doctor Visits' }),
     el('div', { className: 'row' }, data.types.length ? add : button('Add a doctor or category', () => typeForm(), 'primary')), el('div', { className: 'row' }, button(`Rename “${data.allName || 'All'}”`, renameAll)));
 
-  const mine = data.visits.filter(a => !type || a.typeId === type.id).sort(newest), next = mine.filter(a => isUpcoming(a, now)).reverse(), past = mine.filter(a => !isUpcoming(a, now));
-  const today = iso(now), days = a => Math.round((toDate(a.date) - toDate(today)) / 864e5);
-  $('upcoming').replaceChildren(...(next.length ? next.map(a => el('button', { type: 'button', className: 'item', onclick: () => openVisit(a.id) },
-    el('span', {}, el('b', { textContent: typeOf(a).name }), el('small', { textContent: whenText(a) }), a.doctor && el('small', { textContent: a.doctor })),
-    el('span', { className: `tag ${days(a) <= 7 ? 'soon' : 'ok'}`, textContent: days(a) === 0 ? 'Today' : days(a) === 1 ? 'Tomorrow' : `In ${days(a)} days` })))
-    : [el('p', { className: 'empty', textContent: 'No upcoming appointments.' })]));
-  $('history').replaceChildren(past.length ? el('table', {}, el('thead', {}, el('tr', {}, ...['Date', 'Time', 'Reason for Visit/Notes'].map(t => el('th', { scope: 'col', textContent: t })))),
-    el('tbody', {}, ...past.map(a => el('tr', { onclick: () => openVisit(a.id) },
+  const list = data.visits.filter(a => !type || a.typeId === type.id).sort(newest), today = iso(now);
+  const days = a => Math.round((toDate(a.date) - toDate(today)) / 864e5);
+  const tag = a => el('span', { className: `tag ${days(a) <= 7 ? 'soon' : 'ok'}`, textContent: days(a) === 0 ? 'Today' : days(a) === 1 ? 'Tomorrow' : `In ${days(a)} days` });
+  $('history').replaceChildren(list.length ? el('table', {}, el('thead', {}, el('tr', {}, ...['Date', 'Time', 'Reason for Visit/Notes'].map(t => el('th', { scope: 'col', textContent: t })))),
+    el('tbody', {}, ...list.map(a => el('tr', { onclick: () => openVisit(a.id) },
       el('td', {}, el('button', { type: 'button', textContent: fmt(a.date) })), el('td', { textContent: a.time ? fmtTime(a.time) : '–' }),
-      el('td', { className: 'note' }, !type && el('b', { textContent: typeOf(a).name }), (!type || a.doctor !== type.doctor) && a.doctor && el('small', { textContent: a.doctor }), a.note && el('div', { textContent: a.note }), a.photo && thumb(a.photo, `${typeOf(a).name}, ${whenText(a)}`))))))
-    : el('p', { className: 'empty', textContent: 'Past appointments will be listed here, newest first.' }));
+      el('td', { className: 'note' }, isUpcoming(a, now) && tag(a), !type && el('b', { textContent: typeOf(a).name }), (!type || a.doctor !== type.doctor) && a.doctor && el('small', { textContent: a.doctor }), a.note && el('div', { textContent: a.note }), a.photo && thumb(a.photo, `${typeOf(a).name}, ${whenText(a)}`))))))
+    : el('p', { className: 'empty', textContent: 'No appointments yet. They will be listed here, newest first.' }));
 }
 
 // Phones only open the share menu right after a tap. If preparing took too long, a second tap saves the file.
