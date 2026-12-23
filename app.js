@@ -146,7 +146,7 @@ function visitForm(visit) {
     ['time', 'Time (leave blank if you don’t remember)', { type: 'time', value: visit?.time || '' }],
     ['doctor', 'Doctor’s name (optional)', { ...LINE, value: visit ? visit.doctor : start.doctor }],
     ['place', 'Office or address (optional)', { ...LINE, value: visit ? visit.place : start.place }],
-    ['note', 'Notes (optional)', { tag: 'textarea', rows: 3, maxLength: 4000, value: visit?.note || '', placeholder: 'Reason, questions to ask, results, next steps…' }],
+    ['note', 'Reason for visit / notes (optional)', { tag: 'textarea', rows: 3, maxLength: 4000, value: visit?.note || '', placeholder: 'Why you’re going, questions to ask, results…' }],
   ], (v, photo) => {
     v.time = v.time.slice(0, 5);
     if (!validDate(v.date)) return 'Enter the date of the appointment.';
@@ -177,7 +177,7 @@ function openVisit(id) {
   const a = data.visits.find(a => a.id === id), type = typeOf(a), now = new Date(), stamp = `${a.date} ${a.time}`;
   const line = (label, text) => text && el('p', { className: 'fact' }, el('small', { textContent: label }), text);
   const box = [el('h2', { textContent: type.name }), el('p', { className: 'when', textContent: whenText(a) }), line('Doctor', a.doctor), line('Where', a.place),
-    type.phone && el('p', { className: 'fact' }, el('small', { textContent: 'Phone' }), el('a', { href: telHref(type.phone), textContent: type.phone })), line('Notes', a.note)];
+    type.phone && el('p', { className: 'fact' }, el('small', { textContent: 'Phone' }), el('a', { href: telHref(type.phone), textContent: type.phone })), line('Reason for visit / notes', a.note)];
   if (a.photo) box.push(thumb(a.photo, `${type.name}, ${whenText(a)}`));
   if (isUpcoming(a, now)) {
     const mark = () => change(d => { d.visits.find(x => x.id === id).added = stamp; });
@@ -213,11 +213,10 @@ function draw() {
     el('span', {}, el('b', { textContent: typeOf(a).name }), el('small', { textContent: whenText(a) }), a.doctor && el('small', { textContent: a.doctor })),
     el('span', { className: `tag ${days(a) <= 7 ? 'soon' : 'ok'}`, textContent: days(a) === 0 ? 'Today' : days(a) === 1 ? 'Tomorrow' : `In ${days(a)} days` })))
     : [el('p', { className: 'empty', textContent: 'No upcoming appointments.' })]));
-  $('history').replaceChildren(past.length ? el('table', {}, el('thead', {}, el('tr', {}, ...['Date', type ? 'Doctor' : 'Visit', 'Notes'].map(t => el('th', { scope: 'col', textContent: t })))),
+  $('history').replaceChildren(past.length ? el('table', {}, el('thead', {}, el('tr', {}, ...['Date', 'Time', 'Reason for Visit/Notes'].map(t => el('th', { scope: 'col', textContent: t })))),
     el('tbody', {}, ...past.map(a => el('tr', { onclick: () => openVisit(a.id) },
-      el('td', {}, el('button', { type: 'button', textContent: fmt(a.date) }), a.time && el('small', { textContent: fmtTime(a.time) })),
-      type ? el('td', { textContent: a.doctor || '–' }) : el('td', {}, typeOf(a).name, a.doctor && el('small', { textContent: a.doctor })),
-      el('td', { className: 'note' }, a.note, a.photo && thumb(a.photo, `${typeOf(a).name}, ${whenText(a)}`))))))
+      el('td', {}, el('button', { type: 'button', textContent: fmt(a.date) })), el('td', { textContent: a.time ? fmtTime(a.time) : '–' }),
+      el('td', { className: 'note' }, !type && el('b', { textContent: typeOf(a).name }), (!type || a.doctor !== type.doctor) && a.doctor && el('small', { textContent: a.doctor }), a.note && el('div', { textContent: a.note }), a.photo && thumb(a.photo, `${typeOf(a).name}, ${whenText(a)}`))))))
     : el('p', { className: 'empty', textContent: 'Past appointments will be listed here, newest first.' }));
 }
 

@@ -42,7 +42,7 @@ function makeICS(a, type, now = new Date()) {
 }
 function toCSV(data) {
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  return '\uFEFF' + [['Date', 'Time', 'Type', 'Doctor', 'Place', 'Notes'], ...[...data.visits].sort(newest).map(a =>
+  return '\uFEFF' + [['Date', 'Time', 'Type', 'Doctor', 'Place', 'Reason for Visit/Notes'], ...[...data.visits].sort(newest).map(a =>
     [a.date, a.time, data.types.find(t => t.id === a.typeId)?.name, a.doctor, a.place, a.note])].map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
 }
 function readBackup(text) {
