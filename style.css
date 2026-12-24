@@ -30,3 +30,4 @@ label input,label textarea,label select{display:block;width:100%;min-width:0;min
 button:disabled{opacity:.5}
 .when{font-size:18px;font-weight:600;margin:4px 0 0}.fact{margin:12px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.fact small{display:block;color:var(--muted);font-size:14px}a{color:inherit}.note{white-space:pre-wrap}
 td .tag{display:block;width:fit-content;margin-bottom:4px}td b{display:block}
+.chips button{display:block;width:100%;margin-top:8px;text-align:left;overflow-wrap:anywhere}

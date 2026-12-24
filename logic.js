@@ -7,6 +7,11 @@ const validTime = s => s === '' || (typeof s === 'string' && /^([01]\d|2[0-3]):[
 const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return iso(d); };
 const STARTERS = ['Primary care', 'Dentist', 'Eye doctor', 'Gastroenterologist', 'Gynecologist'];
 
+// A doctor can have several addresses. Records from before that have a single "place".
+const placesOf = t => t.places || (t.place ? [t.place] : []);
+// With several locations nothing is assumed, so a wrong address can't slip into an appointment.
+const usualPlace = t => { const p = placesOf(t); return p.length === 1 ? p[0] : ''; };
+
 const at = a => `${a.date}T${a.time || '00:00'}`;
 const newest = (a, b) => at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0;
 // An appointment without a time stays upcoming until the day is over.
@@ -50,9 +55,9 @@ function readBackup(text) {
   let d; try { d = JSON.parse(text); } catch { bad(); }
   if (d?.format !== 'doctor-visits-backup' || ![d.types, d.visits].every(Array.isArray)) bad();
   const str = s => typeof s === 'string', ids = new Set(d.types.map(t => t.id));
-  const good = d.types.every(t => [t.id, t.name, t.doctor, t.phone, t.place].every(str))
+  const good = d.types.every(t => [t.id, t.name, t.doctor, t.phone, t.place].every(str) && (t.places == null || (Array.isArray(t.places) && t.places.every(str))) && (t.hours == null || str(t.hours)))
     && d.visits.every(a => [a.id, a.doctor, a.place, a.note].every(str) && ids.has(a.typeId) && validDate(a.date) && validTime(a.time) && (a.photo == null || str(a.photo)));
   if (!good) throw new Error('That backup is damaged, so nothing was changed.');
   return { version: 1, types: d.types, visits: d.visits, allName: str(d.allName) ? d.allName.slice(0, 30) : '' };
 }
-if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup };
+if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace };

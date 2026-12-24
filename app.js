@@ -70,7 +70,7 @@ async function viewPhoto(id, text) {
 $('viewer-close').onclick = () => $('viewer').close();
 
 // Forms: fields are [key, label, input attributes]; save(values) returns an error message or nothing.
-function form(title, fields, save, { intro, saveLabel = 'Save', extra = [], more = [], close = true, photo, setup } = {}) {
+function form(title, fields, save, { intro, saveLabel = 'Save', extra = [], more = [], close = true, photo, setup, nodes = [] } = {}) {
   const pic = photo === undefined ? null : photoField(photo), go = el('button', { textContent: saveLabel, className: 'primary' });
   const inputs = {}, error = el('p', { className: 'error', role: 'alert' });
   const f = el('form', { noValidate: true }, el('h2', { textContent: title }), intro && el('p', { className: 'muted', textContent: intro }));
@@ -79,6 +79,7 @@ function form(title, fields, save, { intro, saveLabel = 'Save', extra = [], more
     if (options) { input.append(...options.map(([v, t]) => el('option', { value: v, textContent: t }))); input.value = rest.value; }
     inputs[key] = input; f.append(el('label', {}, label, input));
   }
+  f.append(...nodes);
   if (pic) f.append(pic.node);
   f.append(error, el('div', { className: 'row' }, close && button('Close', () => $('dialog').close()), go), ...extra);
   f.onsubmit = async e => {
@@ -115,18 +116,27 @@ const typeOf = a => data.types.find(t => t.id === a.typeId);
 const telHref = p => 'tel:' + p.replace(/[^\d+,;*#]/g, '');
 
 function typeForm(type) {
+  const list = el('div'), inputs = [];
+  const addPlace = (value = '') => {
+    const input = el('input', { ...LINE, value, placeholder: 'Office name or address' });
+    inputs.push(input); list.append(el('label', {}, `Address ${inputs.length} (optional)`, input)); return input;
+  };
+  (type && placesOf(type).length ? placesOf(type) : ['']).forEach(p => addPlace(p));
+  const more = el('div', { className: 'row' }, button('+ Add another address', () => addPlace().focus()));
   form(type ? `Edit ${type.name}` : 'Add a doctor or category', [
     ['name', 'Name', { value: type?.name || '', placeholder: 'For example, Dermatologist', maxLength: 40 }],
     ['doctor', 'Doctor’s name (optional)', { ...LINE, value: type?.doctor || '' }],
     ['phone', 'Phone (optional)', { ...LINE, type: 'tel', value: type?.phone || '' }],
-    ['place', 'Office or address (optional)', { ...LINE, value: type?.place || '' }],
+    ['hours', 'Office hours and notes (optional)', { tag: 'textarea', rows: 3, maxLength: 2000, value: type?.hours || '', placeholder: 'For example, Mon to Fri 9 AM to 5 PM, closed Wed' }],
   ], v => {
     if (!v.name) return 'Enter a name.';
+    v.places = [...new Set(inputs.map(i => i.value.trim()).filter(Boolean))]; v.place = v.places[0] || '';
     const id = type?.id || newId();
     if (!change(d => { if (type) Object.assign(d.types.find(t => t.id === id), v); else d.types.push({ id, ...v }); })) return 'That could not be saved.';
     pickType(id); $('dialog').close();
   }, {
-    intro: type ? 'Changes to the doctor or address apply to new appointments. Ones already saved stay as they are.' : 'It gets its own button at the top.',
+    nodes: [list, more],
+    intro: type ? 'Changes to the doctor or addresses apply to new appointments. Ones already saved stay as they are. To remove an address, clear it.' : 'It gets its own button at the top.',
     extra: type ? [el('div', { className: 'row' }, button(`Delete ${type.name}`, () => {
       const n = data.visits.filter(a => a.typeId === type.id).length;
       if (!confirm(`Delete ${type.name}${n ? ` and its ${n} appointment${n > 1 ? 's' : ''}` : ''}?`)) return;
@@ -147,7 +157,7 @@ function visitForm(visit) {
     ['date', 'Date', { type: 'date', value: visit?.date || '' }],
     ['time', 'Time (leave blank if you don’t remember)', { type: 'time', value: visit?.time || '' }],
     ['doctor', 'Doctor’s name (optional)', { ...LINE, value: visit ? visit.doctor : start.doctor }],
-    ['place', 'Office or address (optional)', { ...LINE, value: visit ? visit.place : start.place }],
+    ['place', 'Office or address (optional)', { ...LINE, value: visit ? visit.place : usualPlace(start) }],
     ['note', 'Reason for visit / notes (optional)', { tag: 'textarea', rows: 3, maxLength: 4000, value: visit?.note || '', placeholder: 'Why you’re going, questions to ask, results…' }],
   ], (v, photo) => {
     v.time = v.time.slice(0, 5);
@@ -166,9 +176,19 @@ function visitForm(visit) {
       let last = start;
       f.typeId.onchange = () => {
         const next = data.types.find(t => t.id === f.typeId.value);
-        for (const k of ['doctor', 'place']) if (f[k].value === '' || f[k].value === last[k]) f[k].value = next[k];
-        last = next;
+        if (f.doctor.value === '' || f.doctor.value === last.doctor) f.doctor.value = next.doctor;
+        if (f.place.value === '' || placesOf(last).includes(f.place.value)) f.place.value = usualPlace(next);
+        last = next; showPlaces();
       };
+      // Saved addresses as buttons under the address box.
+      const chips = el('div', { className: 'chips' });
+      const showPlaces = () => {
+        const places = placesOf(last);
+        chips.replaceChildren(...(places.length > 1 ? [el('p', { className: 'muted', textContent: 'Tap the location for this visit:' }), ...places.map(p => {
+          const b = button(p, () => { f.place.value = p; showPlaces(); }, f.place.value === p ? 'primary' : ''); b.setAttribute('aria-pressed', f.place.value === p); return b;
+        })] : []));
+      };
+      f.place.oninput = showPlaces; f.place.parentNode.after(chips); showPlaces();
     },
     extra: visit ? [el('div', { className: 'row' }, button('Delete this appointment', () => {
       if (confirm('Delete this appointment?') && change(d => { d.visits = d.visits.filter(a => a.id !== visit.id); })) $('dialog').close();
@@ -179,7 +199,7 @@ function openVisit(id) {
   const a = data.visits.find(a => a.id === id), type = typeOf(a), now = new Date(), stamp = `${a.date} ${a.time}`;
   const line = (label, text) => text && el('p', { className: 'fact' }, el('small', { textContent: label }), text);
   const box = [el('h2', { textContent: type.name }), el('p', { className: 'when', textContent: whenText(a) }), line('Doctor', a.doctor), line('Where', a.place),
-    type.phone && el('p', { className: 'fact' }, el('small', { textContent: 'Phone' }), el('a', { href: telHref(type.phone), textContent: type.phone })), line('Reason for visit / notes', a.note)];
+    type.phone && el('p', { className: 'fact' }, el('small', { textContent: 'Phone' }), el('a', { href: telHref(type.phone), textContent: type.phone })), line('Office hours and notes', type.hours), line('Reason for visit / notes', a.note)];
   if (a.photo) box.push(thumb(a.photo, `${type.name}, ${whenText(a)}`));
   if (isUpcoming(a, now)) {
     const mark = () => change(d => { d.visits.find(x => x.id === id).added = stamp; });
@@ -204,7 +224,8 @@ function draw() {
   $('tabs').replaceChildren(tab('all', data.allName || 'All', !type), ...data.types.map(t => tab(t.id, t.name, t === type)), button('+ Add', () => typeForm(), 'add'));
   const add = button('Add appointment', () => visitForm(), 'primary');
   if (type) $('head').replaceChildren(el('h1', { textContent: type.name }),
-    ...[type.doctor && el('p', { className: 'muted', textContent: type.doctor }), type.place && el('p', { className: 'muted', textContent: type.place }), type.phone && el('p', { className: 'muted' }, el('a', { href: telHref(type.phone), textContent: type.phone }))].filter(Boolean),
+    ...[type.doctor && el('p', { className: 'muted', textContent: type.doctor }), type.phone && el('p', { className: 'muted' }, el('a', { href: telHref(type.phone), textContent: type.phone })),
+      ...placesOf(type).map(p => el('p', { className: 'muted', textContent: p })), type.hours && el('p', { className: 'fact' }, el('small', { textContent: 'Office hours and notes' }), type.hours)].filter(Boolean),
     el('div', { className: 'row' }, add), el('div', { className: 'row' }, button('Rename or edit', () => typeForm(type))));
   else $('head').replaceChildren(el('h1', { textContent: data.allName || 'Doctor Visits' }),
     el('div', { className: 'row' }, data.types.length ? add : button('Add a doctor or category', () => typeForm(), 'primary')), el('div', { className: 'row' }, button(`Rename “${data.allName || 'All'}”`, renameAll)));
