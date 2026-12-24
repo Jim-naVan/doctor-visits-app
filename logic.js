@@ -7,6 +7,25 @@ const validTime = s => s === '' || (typeof s === 'string' && /^([01]\d|2[0-3]):[
 const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return iso(d); };
 const STARTERS = ['Primary care', 'Dentist', 'Eye doctor', 'Gastroenterologist', 'Gynecologist'];
 
+// US numbers are shown as (###) ###-####, keeping any extension. Anything else, such as a foreign number, stays as typed.
+function formatPhone(s) {
+  s = s.trim();
+  const m = /^(?:\+?1[\s.-]*)?\(?([2-9]\d\d)\)?[\s.-]*(\d{3})[\s.-]*(\d{4})(?:\s*((?:x|ext|[,;#]).*))?$/i.exec(s);
+  if (m) return `(${m[1]}) ${m[2]}-${m[3]}${m[4] ? ` ${m[4]}` : ''}`;
+  const d = s.replace(/\D/g, '');
+  return d.length === 7 && /^[\d\s().-]+$/.test(s) ? `${d.slice(0, 3)}-${d.slice(3)}` : s; // no area code
+}
+// The same shape while a number is still being typed.
+function typingPhone(s) {
+  const d = s.replace(/\D/g, '');
+  if (!/^\+?[\d\s().-]*$/.test(s)) return s;
+  if (/^1\d{10}$/.test(d)) return formatPhone(s);
+  if (s.includes('+') || /^[01]/.test(d) || d.length < 4) return s;
+  if (d.length > 10) return d;
+  const shaped = `(${d.slice(0, 3)}) ${d.slice(3, 6)}${d.length > 6 ? `-${d.slice(6)}` : ''}`;
+  return s.startsWith(shaped) ? s : shaped; // keeps a space or dash just typed, for example before an extension
+}
+
 // Every category belongs to a family member. Ones saved before there were members have no personId and belong to the first.
 const firstPerson = () => ({ id: 'me', name: 'Me' });
 const ownerOf = (d, t) => d.people.find(p => p.id === t.personId) || d.people[0];
@@ -23,7 +42,7 @@ const usualPlace = t => { const p = placesOf(t); return p.length === 1 ? p[0] : 
 // combined, unless both have different doctor details: then both are kept, so nothing is lost.
 function moveType(d, id, personId) {
   const type = d.types.find(t => t.id === id), key = t => t.name.trim().toLowerCase();
-  const parts = [t => t.doctor, t => t.phone, t => t.hours || '', t => placesOf(t).length ? JSON.stringify(placesOf(t).map(p => [p, phoneAt(t, p)])) : ''];
+  const parts = [t => t.doctor, t => formatPhone(t.phone), t => t.hours || '', t => placesOf(t).length ? JSON.stringify(placesOf(t).map(p => [p, formatPhone(phoneAt(t, p))])) : ''];
   const twin = d.types.find(t => t.id !== id && ownerOf(d, t).id === personId && key(t) === key(type) && parts.every(f => !f(t) || !f(type) || f(t) === f(type)));
   type.personId = personId;
   if (!twin) return;
@@ -84,4 +103,4 @@ function readBackup(text) {
   if (!good) throw new Error('That backup is damaged, so nothing was changed.');
   return { version: 1, people, types: d.types, visits: d.visits, allName: str(d.allName) ? d.allName.slice(0, 30) : '' };
 }
-if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace, phoneAt, mainPhoneLabel, firstPerson, ownerOf, moveType };
+if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace, phoneAt, mainPhoneLabel, firstPerson, ownerOf, moveType, formatPhone, typingPhone };

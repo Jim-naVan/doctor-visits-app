@@ -117,15 +117,19 @@ const tryShare = async (file, done) => { try { await shareFile(file); done?.(); 
 const LINE = { autocomplete: 'off', maxLength: 120 };
 const whenText = a => `${toDate(a.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}${a.time ? `, ${fmtTime(a.time)}` : ''}`;
 const typeOf = a => data.types.find(t => t.id === a.typeId);
-const telHref = p => 'tel:' + p.replace(/[^\d+,;*#]/g, '');
+const telHref = p => 'tel:' + p.replace(/\s*(ext\.?|x)\s*/i, ',').replace(/[^\d+,;*#]/g, '');
 
-const telLink = p => el('a', { href: telHref(p), textContent: p });
+const telLink = p => el('a', { href: telHref(p), textContent: formatPhone(p) });
+// Formats while typing at the end of the box; corrections in the middle and deleting are left alone until the box is left.
+const PHONE = { ...LINE, type: 'tel', placeholder: '(###) ###-####',
+  oninput: e => { const i = e.target; if (!e.inputType?.startsWith('delete') && i.selectionStart === i.value.length) { const v = typingPhone(i.value); if (v !== i.value) i.value = v; } },
+  onblur: e => { e.target.value = formatPhone(e.target.value); } };
 
 function typeForm(type) {
   const owner = person().id;
   const list = el('div'), inputs = [];
   const addPlace = (value = '', number = '') => {
-    const input = el('input', { ...LINE, value, placeholder: 'Office name or address' }), phone = el('input', { ...LINE, type: 'tel', value: number });
+    const input = el('input', { ...LINE, value, placeholder: 'Office name or address' }), phone = el('input', { ...PHONE, value: formatPhone(number) });
     inputs.push({ input, phone }); const n = inputs.length;
     list.append(el('label', {}, `Address ${n} (optional)`, input));
     if (n > 1 || number) list.append(el('label', {}, `Phone for address ${n} (optional)`, phone)); // the first one normally uses the main phone
@@ -136,13 +140,13 @@ function typeForm(type) {
   form(type ? `Edit ${type.name}` : 'Add a doctor or category', [
     ['name', 'Name', { value: type?.name || '', placeholder: 'For example, Dermatologist', maxLength: 40 }],
     ['doctor', 'Doctor’s name (optional)', { ...LINE, value: type?.doctor || '' }],
-    ['phone', 'Main phone (optional)', { ...LINE, type: 'tel', value: type?.phone || '' }],
+    ['phone', 'Main phone (optional)', { ...PHONE, value: formatPhone(type?.phone || '') }],
     ['hours', 'Office hours and notes (optional)', { tag: 'textarea', rows: 3, maxLength: 2000, value: type?.hours || '', placeholder: 'For example, Mon to Fri 9 AM to 5 PM, closed Wed' }],
   ], v => {
     if (!v.name) return 'Enter a name.';
-    v.places = []; v.phones = [];
+    v.phone = formatPhone(v.phone); v.places = []; v.phones = [];
     for (const [i, { input, phone }] of inputs.entries()) {
-      const place = input.value.trim(), number = phone.value.trim(), same = v.places.indexOf(place);
+      const place = input.value.trim(), number = formatPhone(phone.value), same = v.places.indexOf(place);
       if (!place) { if (number) return `Enter address ${i + 1} for its phone number, or clear the number.`; continue; }
       if (same < 0) { v.places.push(place); v.phones.push(number); }
       else if (number && v.phones[same] && number !== v.phones[same]) return `Address ${i + 1} is listed twice with different phone numbers.`;
