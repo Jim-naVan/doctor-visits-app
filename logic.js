@@ -19,6 +19,20 @@ const mainPhoneLabel = t => t.phones?.some(Boolean) ? 'Main phone' : 'Phone';
 // With several locations nothing is assumed, so a wrong address can't slip into an appointment.
 const usualPlace = t => { const p = placesOf(t); return p.length === 1 ? p[0] : ''; };
 
+// Gives a category and its appointments to another member. If they already have one with that name, the two are
+// combined, unless both have different doctor details: then both are kept, so nothing is lost.
+function moveType(d, id, personId) {
+  const type = d.types.find(t => t.id === id), key = t => t.name.trim().toLowerCase();
+  const parts = [t => t.doctor, t => t.phone, t => t.hours || '', t => placesOf(t).length ? JSON.stringify(placesOf(t).map(p => [p, phoneAt(t, p)])) : ''];
+  const twin = d.types.find(t => t.id !== id && ownerOf(d, t).id === personId && key(t) === key(type) && parts.every(f => !f(t) || !f(type) || f(t) === f(type)));
+  type.personId = personId;
+  if (!twin) return;
+  for (const k of ['doctor', 'phone', 'hours']) if (!type[k] && twin[k]) type[k] = twin[k];
+  if (!placesOf(type).length && placesOf(twin).length) Object.assign(type, { place: twin.place, places: placesOf(twin), phones: placesOf(twin).map(p => phoneAt(twin, p)) });
+  for (const a of d.visits) if (a.typeId === twin.id) a.typeId = id;
+  d.types = d.types.filter(t => t !== type).map(t => t === twin ? type : t); // takes the other one's position
+}
+
 const at = a => `${a.date}T${a.time || '00:00'}`;
 const newest = (a, b) => at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0;
 // An appointment without a time stays upcoming until the day is over.
@@ -70,4 +84,4 @@ function readBackup(text) {
   if (!good) throw new Error('That backup is damaged, so nothing was changed.');
   return { version: 1, people, types: d.types, visits: d.visits, allName: str(d.allName) ? d.allName.slice(0, 30) : '' };
 }
-if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace, phoneAt, mainPhoneLabel, firstPerson, ownerOf };
+if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace, phoneAt, mainPhoneLabel, firstPerson, ownerOf, moveType };

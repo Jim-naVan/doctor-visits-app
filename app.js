@@ -85,7 +85,7 @@ function form(title, fields, save, { intro, saveLabel = 'Save', extra = [], more
   }
   f.append(...nodes);
   if (pic) f.append(pic.node);
-  f.append(error, el('div', { className: 'row' }, close && button('Close', () => $('dialog').close()), go), ...extra);
+  f.append(error, el('div', { className: 'row' }, close && button('Close', () => $('dialog').close()), go), ...extra.filter(Boolean));
   f.onsubmit = async e => {
     e.preventDefault();
     if (go.disabled) return;
@@ -155,12 +155,19 @@ function typeForm(type) {
   }, {
     nodes: [list, more],
     intro: type ? 'Changes to the doctor or addresses apply to new appointments. Ones already saved stay as they are. To remove an address, clear it and its phone.' : data.people.length > 1 ? `It gets its own button for ${person().name}. Other family members don’t get it.` : 'It gets its own button at the top.',
-    extra: type ? [el('div', { className: 'row' }, button(`Delete ${type.name}`, () => {
+    extra: type ? [data.people.length > 1 && el('div', { className: 'row' }, button('Move to another family member', () => moveForm(type))), el('div', { className: 'row' }, button(`Delete ${type.name}`, () => {
       const n = data.visits.filter(a => a.typeId === type.id).length;
       if (!confirm(`Delete ${type.name}${n ? ` and its ${n} appointment${n > 1 ? 's' : ''}` : ''}?`)) return;
       if (change(d => { d.types = d.types.filter(t => t.id !== type.id); d.visits = d.visits.filter(a => a.typeId !== type.id); })) { $('dialog').close(); pickType('all'); }
     }, 'danger'))] : [],
   });
+}
+function moveForm(type) {
+  const from = ownerOf(data, type), others = data.people.filter(p => p.id !== from.id), n = data.visits.filter(a => a.typeId === type.id).length;
+  form(`Move ${type.name}`, [['to', 'Move to', { tag: 'select', value: others[0].id, options: others.map(p => [p.id, p.name]) }]], v => {
+    if (!change(d => moveType(d, type.id, v.to))) return 'That could not be saved.';
+    pickPerson(v.to); pickType(type.id); $('dialog').close();
+  }, { saveLabel: 'Move', intro: `This moves ${type.name} from ${from.name}, with the doctor’s details, ${n} appointment${n === 1 ? '' : 's'} and any pictures. Events already in your calendar don’t change.` });
 }
 function personForm(p) {
   const from = person();
