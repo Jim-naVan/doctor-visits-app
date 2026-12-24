@@ -36,3 +36,8 @@ td .tag{display:block;width:fit-content;margin-bottom:4px}td b{display:block}
 #history table{width:calc(100% + 16px);margin:0 -8px}
 #history tbody tr:nth-child(odd) td{background:var(--stripe)}
 #history th:first-child,#history td:first-child{padding-left:8px}#history th:last-child,#history td:last-child{padding-right:8px}
+/* Family members: underlined tabs, so they look different from the category buttons below */
+.people{display:flex;flex-wrap:wrap;gap:0 4px;border-bottom:1px solid var(--axis);margin-bottom:10px}
+.people button{border:0;border-bottom:4px solid transparent;border-radius:0;padding:8px 12px;font-size:18px;max-width:100%;overflow-wrap:anywhere;color:var(--muted)}
+.people .primary{background:none!important;color:var(--ink)!important;border-bottom-color:var(--accent)!important;font-weight:700}
+.row button{min-width:0;overflow-wrap:anywhere}

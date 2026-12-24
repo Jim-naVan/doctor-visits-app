@@ -1,5 +1,5 @@
-const $ = id => document.getElementById(id), KEY = 'doctor-visits.data', TAB = 'doctor-visits.current';
-let data = { types: [], visits: [] }, typeId = null, locked = false, ready = null; // ready: a prepared backup file
+const $ = id => document.getElementById(id), KEY = 'doctor-visits.data', TAB = 'doctor-visits.current', WHO = 'doctor-visits.person';
+let data = { people: [firstPerson()], types: [], visits: [] }, typeId = null, personId = null, locked = false, ready = null; // ready: a prepared backup file
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
 const fmt = s => toDate(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const fmtTime = t => toDate('2026-01-15', t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -15,9 +15,9 @@ function problem(t) { $('problem').textContent = t; $('problem').hidden = !t; }
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    data = { types: [], visits: [] };
-    if (raw) { const d = JSON.parse(raw); if (![d.types, d.visits].every(Array.isArray)) throw 0; data = d; }
-    typeId = localStorage.getItem(TAB); locked = false;
+    data = { people: [firstPerson()], types: [], visits: [] };
+    if (raw) { const d = JSON.parse(raw); if (![d.types, d.visits].every(Array.isArray)) throw 0; if (!d.people?.length) d.people = [firstPerson()]; data = d; }
+    typeId = localStorage.getItem(TAB); personId = localStorage.getItem(WHO); locked = false;
   } catch { locked = true; problem('Your saved appointments could not be opened. Saving is turned off so nothing gets overwritten.'); }
 }
 // Changes are made on a copy, so a failed save leaves the screen and storage in step.
@@ -32,6 +32,10 @@ function change(fn) {
   data = next; ready = null; $('backup').textContent = 'Save backup';
   problem(''); draw(); return true;
 }
+const person = () => data.people.find(p => p.id === personId) || data.people[0];
+const typesFor = p => data.types.filter(t => ownerOf(data, t).id === p.id);
+const whoFor = type => data.people.length > 1 ? ownerOf(data, type).name : ''; // only worth saying when there are several members
+function pickPerson(id) { personId = id; localStorage.setItem(WHO, id); pickType('all'); }
 function pickType(id) { typeId = id; localStorage.setItem(TAB, id); draw(); }
 
 // Picture picker for a form. Nothing is stored until the form is saved.
@@ -118,6 +122,7 @@ const telHref = p => 'tel:' + p.replace(/[^\d+,;*#]/g, '');
 const telLink = p => el('a', { href: telHref(p), textContent: p });
 
 function typeForm(type) {
+  const owner = person().id;
   const list = el('div'), inputs = [];
   const addPlace = (value = '', number = '') => {
     const input = el('input', { ...LINE, value, placeholder: 'Office name or address' }), phone = el('input', { ...LINE, type: 'tel', value: number });
@@ -145,11 +150,11 @@ function typeForm(type) {
     }
     v.place = v.places[0] || '';
     const id = type?.id || newId();
-    if (!change(d => { if (type) Object.assign(d.types.find(t => t.id === id), v); else d.types.push({ id, ...v }); })) return 'That could not be saved.';
+    if (!change(d => { if (type) Object.assign(d.types.find(t => t.id === id), v); else d.types.push({ id, personId: owner, ...v }); })) return 'That could not be saved.';
     pickType(id); $('dialog').close();
   }, {
     nodes: [list, more],
-    intro: type ? 'Changes to the doctor or addresses apply to new appointments. Ones already saved stay as they are. To remove an address, clear it and its phone.' : 'It gets its own button at the top.',
+    intro: type ? 'Changes to the doctor or addresses apply to new appointments. Ones already saved stay as they are. To remove an address, clear it and its phone.' : data.people.length > 1 ? `It gets its own button for ${person().name}. Other family members don’t get it.` : 'It gets its own button at the top.',
     extra: type ? [el('div', { className: 'row' }, button(`Delete ${type.name}`, () => {
       const n = data.visits.filter(a => a.typeId === type.id).length;
       if (!confirm(`Delete ${type.name}${n ? ` and its ${n} appointment${n > 1 ? 's' : ''}` : ''}?`)) return;
@@ -157,16 +162,38 @@ function typeForm(type) {
     }, 'danger'))] : [],
   });
 }
+function personForm(p) {
+  const from = person();
+  form(p ? `Edit ${p.name}` : 'Add a family member', [['name', 'Name', { ...LINE, value: p?.name || '', placeholder: 'For example, Mom', maxLength: 30 }]], v => {
+    if (!v.name) return 'Enter a name.';
+    if (data.people.some(x => x.id !== p?.id && x.name.toLowerCase() === v.name.toLowerCase())) return 'There is already a family member with that name.';
+    const id = p?.id || newId(), names = typesFor(from).map(t => t.name);
+    if (!change(d => {
+      if (p) { d.people.find(x => x.id === id).name = v.name; return; }
+      d.people.push({ id, name: v.name });
+      d.types.push(...(names.length ? names : STARTERS).map(name => ({ id: newId(), personId: id, name, doctor: '', phone: '', place: '' })));
+    })) return 'That could not be saved.';
+    if (!p) pickPerson(id);
+    $('dialog').close();
+  }, {
+    intro: p ? 'This is the name on the tab at the top.' : `They get their own tab with the same categories as ${from.name}, ready for their own doctors and appointments. You can add more categories there.`,
+    extra: p && data.people.length > 1 ? [el('div', { className: 'row' }, button(`Delete ${p.name}`, () => {
+      const ids = new Set(typesFor(p).map(t => t.id)), n = data.visits.filter(a => ids.has(a.typeId)).length;
+      if (!confirm(`Delete ${p.name}, including all their doctors and ${n} appointment${n === 1 ? '' : 's'}? This can’t be undone.`)) return;
+      if (change(d => { d.people = d.people.filter(x => x.id !== p.id); d.types = d.types.filter(t => !ids.has(t.id)); d.visits = d.visits.filter(a => !ids.has(a.typeId)); })) { $('dialog').close(); pickPerson(data.people[0].id); }
+    }, 'danger'))] : [],
+  });
+}
 function renameAll() {
   form('Rename this button', [['name', 'Name', { value: data.allName || 'All', maxLength: 30 }]], v => {
     if (!change(d => { d.allName = v.name === 'All' ? '' : v.name; })) return 'That could not be saved.';
     $('dialog').close();
-  }, { intro: 'This is the button that shows every appointment together. Leave it blank to go back to “All”.' });
+  }, { intro: 'This is the button that shows every appointment together. The name is the same for every family member. Leave it blank to go back to “All”.' });
 }
 function visitForm(visit) {
-  const start = visit ? typeOf(visit) : data.types.find(t => t.id === typeId) || data.types[0];
-  form(visit ? 'Edit appointment' : 'Add appointment', [
-    ['typeId', 'Type', { tag: 'select', value: start.id, options: data.types.map(t => [t.id, t.name]) }],
+  const own = typesFor(visit ? ownerOf(data, typeOf(visit)) : person()), start = visit ? typeOf(visit) : own.find(t => t.id === typeId) || own[0], who = whoFor(start);
+  form(`${visit ? 'Edit' : 'Add'} appointment${who ? ` for ${who}` : ''}`, [
+    ['typeId', 'Type', { tag: 'select', value: start.id, options: own.map(t => [t.id, t.name]) }],
     ['date', 'Date', { type: 'date', value: visit?.date || '' }],
     ['time', 'Time (leave blank if you don’t remember)', { type: 'time', value: visit?.time || '' }],
     ['doctor', 'Doctor’s name (optional)', { ...LINE, value: visit ? visit.doctor : start.doctor }],
@@ -209,22 +236,22 @@ function visitForm(visit) {
   });
 }
 function openVisit(id) {
-  const a = data.visits.find(a => a.id === id), type = typeOf(a), now = new Date(), stamp = `${a.date} ${a.time}`;
+  const a = data.visits.find(a => a.id === id), type = typeOf(a), who = whoFor(type), now = new Date(), stamp = `${a.date} ${a.time}`;
   const line = (label, text) => text && el('p', { className: 'fact' }, el('small', { textContent: label }), text);
   const call = (label, p) => p && el('p', { className: 'fact' }, el('small', { textContent: label }), telLink(p));
-  const box = [el('h2', { textContent: type.name }), el('p', { className: 'when', textContent: whenText(a) }), line('Doctor', a.doctor), line('Where', a.place),
+  const box = [el('h2', { textContent: type.name }), el('p', { className: 'when', textContent: whenText(a) }), line('For', who), line('Doctor', a.doctor), line('Where', a.place),
     call('Phone for this location', phoneAt(type, a.place)), call(mainPhoneLabel(type), type.phone), line('Office hours and notes', type.hours), line('Reason for visit / notes', a.note)];
   if (a.photo) box.push(thumb(a.photo, `${type.name}, ${whenText(a)}`));
   if (isUpcoming(a, now)) {
     const mark = () => change(d => { d.visits.find(x => x.id === id).added = stamp; });
-    const before = googleDayBefore(a, type, now, a.time && fmtTime(a.time));
+    const before = googleDayBefore(a, type, now, a.time && fmtTime(a.time), who);
     const link = (text, href, cls = '') => el('a', { className: `button ${cls}`, href, target: '_blank', rel: 'noopener', textContent: text, onclick: mark });
     box.push(el('h3', { textContent: 'Calendar reminder' }),
       a.added && el('p', { className: 'muted', textContent: a.added === stamp ? 'You opened the calendar for this appointment. Make sure you saved it there.' : 'The date or time changed after you added this to your calendar. Add it again and delete the old event.' }),
-      el('div', { className: 'row' }, link('Add to Google Calendar', googleVisit(a, type), 'primary')),
+      el('div', { className: 'row' }, link('Add to Google Calendar', googleVisit(a, type, who), 'primary')),
       before && el('div', { className: 'row' }, link('Also remind me the day before', before)),
-      el('div', { className: 'row' }, button('Calendar file (Apple, Samsung)', () => tryShare(new File([makeICS(a, type)], 'appointment.ics', { type: 'text/calendar' }), mark))),
-      el('p', { className: 'muted', textContent: 'The visit type, doctor, place and time go to your calendar. Your notes and picture don’t.' }));
+      el('div', { className: 'row' }, button('Calendar file (Apple, Samsung)', () => tryShare(new File([makeICS(a, type, now, who)], 'appointment.ics', { type: 'text/calendar' }), mark))),
+      el('p', { className: 'muted', textContent: `The ${who ? 'family member’s name, ' : ''}visit type, doctor, place and time go to your calendar. Your notes and picture don’t.` }));
   }
   box.push(el('div', { className: 'row' }, button('Edit', () => visitForm(a)), button('Close', () => $('dialog').close())));
   $('dialog').replaceChildren(...box.filter(Boolean));
@@ -233,18 +260,19 @@ function openVisit(id) {
 }
 
 function draw() {
-  const type = data.types.find(t => t.id === typeId) || null, now = new Date(); // null means the All view
-  const tab = (id, name, on) => { const b = button(name, () => pickType(id), on ? 'primary' : ''); b.setAttribute('aria-pressed', on); return b; };
-  $('tabs').replaceChildren(tab('all', data.allName || 'All', !type), ...data.types.map(t => tab(t.id, t.name, t === type)), button('+ Add', () => typeForm(), 'add'));
+  const who = person(), own = typesFor(who), type = own.find(t => t.id === typeId) || null, now = new Date(); // null means the All view
+  const tab = (id, name, on, pick = pickType) => { const b = button(name, () => pick(id), on ? 'primary' : ''); b.setAttribute('aria-pressed', on); return b; };
+  $('people').replaceChildren(...data.people.map(p => tab(p.id, p.name, p === who, pickPerson)), button('+ Family member', () => personForm(), 'add'));
+  $('tabs').replaceChildren(tab('all', data.allName || 'All', !type), ...own.map(t => tab(t.id, t.name, t === type)), button('+ Add', () => typeForm(), 'add'));
   const add = button('Add appointment', () => visitForm(), 'primary');
   if (type) $('head').replaceChildren(el('h1', { textContent: type.name }),
     ...[type.doctor && el('p', { className: 'muted', textContent: type.doctor }), type.phone && el('p', { className: 'muted' }, type.phones?.some(Boolean) && 'Main phone: ', telLink(type.phone)),
       ...placesOf(type).map(p => el('p', { className: 'muted' }, p, phoneAt(type, p) && el('br'), phoneAt(type, p) && telLink(phoneAt(type, p)))), type.hours && el('p', { className: 'fact' }, el('small', { textContent: 'Office hours and notes' }), type.hours)].filter(Boolean),
     el('div', { className: 'row' }, add), el('div', { className: 'row' }, button('Rename or edit', () => typeForm(type))));
-  else $('head').replaceChildren(el('h1', { textContent: data.allName || 'Doctor Visits' }),
-    el('div', { className: 'row' }, data.types.length ? add : button('Add a doctor or category', () => typeForm(), 'primary')), el('div', { className: 'row' }, button(`Rename “${data.allName || 'All'}”`, renameAll)));
+  else $('head').replaceChildren(el('h1', { textContent: data.people.length > 1 ? who.name : data.allName || 'Doctor Visits' }),
+    el('div', { className: 'row' }, own.length ? add : button('Add a doctor or category', () => typeForm(), 'primary')), el('div', { className: 'row' }, button(`Edit “${who.name}”`, () => personForm(who)), button(`Rename “${data.allName || 'All'}”`, renameAll)));
 
-  const list = data.visits.filter(a => !type || a.typeId === type.id).sort(newest), today = iso(now);
+  const shown = new Set((type ? [type] : own).map(t => t.id)), list = data.visits.filter(a => shown.has(a.typeId)).sort(newest), today = iso(now);
   const days = a => Math.round((toDate(a.date) - toDate(today)) / 864e5);
   const tag = a => el('span', { className: `tag ${days(a) <= 7 ? 'soon' : 'ok'}`, textContent: days(a) === 0 ? 'Today' : days(a) === 1 ? 'Tomorrow' : `In ${days(a)} days` });
   $('history').replaceChildren(list.length ? el('table', {}, el('thead', {}, el('tr', {}, ...['Date', 'Time', 'Reason for Visit/Notes'].map(t => el('th', { scope: 'col', textContent: t })))),

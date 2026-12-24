@@ -7,6 +7,10 @@ const validTime = s => s === '' || (typeof s === 'string' && /^([01]\d|2[0-3]):[
 const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return iso(d); };
 const STARTERS = ['Primary care', 'Dentist', 'Eye doctor', 'Gastroenterologist', 'Gynecologist'];
 
+// Every category belongs to a family member. Ones saved before there were members have no personId and belong to the first.
+const firstPerson = () => ({ id: 'me', name: 'Me' });
+const ownerOf = (d, t) => d.people.find(p => p.id === t.personId) || d.people[0];
+
 // A doctor can have several addresses. Records from before that have a single "place".
 const placesOf = t => t.places || (t.place ? [t.place] : []);
 // Each address can have its own phone, kept at the same position in "phones". "phone" is the main one.
@@ -26,22 +30,22 @@ function span(a) { // calendar start and end: one hour, or the whole day when th
   const [y, m, d] = a.date.split('-').map(Number), [h, n] = a.time.split(':').map(Number), e = new Date(Date.UTC(y, m - 1, d, h + 1, n));
   return [`${compact(a.date)}T${compact(a.time)}00`, `${e.getUTCFullYear()}${p2(e.getUTCMonth() + 1)}${p2(e.getUTCDate())}T${p2(e.getUTCHours())}${p2(e.getUTCMinutes())}00`];
 }
-// Notes are left out on purpose: only the visit type, doctor, place and time go to a calendar.
-const eventTitle = (a, type) => `${type.name} appointment${a.doctor ? ` (${a.doctor})` : ''}`;
+// Notes are left out on purpose: only the visit type, doctor, place, time and (with several members) who it is for go to a calendar.
+const eventTitle = (a, type, who) => `${who ? `${who}: ` : ''}${type.name} appointment${a.doctor ? ` (${a.doctor})` : ''}`;
 function google(text, dates, place) {
   const q = new URLSearchParams({ action: 'TEMPLATE', text, dates: dates.join('/') });
   if (place) q.set('location', place);
   return 'https://calendar.google.com/calendar/render?' + q;
 }
-const googleVisit = (a, type) => google(eventTitle(a, type), span(a), a.place);
+const googleVisit = (a, type, who) => google(eventTitle(a, type, who), span(a), a.place);
 // A separate event at 9 AM the day before, or null when that moment has passed.
-function googleDayBefore(a, type, now, timeText) {
+function googleDayBefore(a, type, now, timeText, who) {
   const day = addDays(a.date, -1);
   if (toDate(day, '09:00') <= now) return null;
-  return google(`Tomorrow${timeText ? ` at ${timeText}` : ''}: ${eventTitle(a, type)}`, span({ date: day, time: '09:00' }).map((s, i) => i ? s.replace(/T.*/, 'T093000') : s), a.place);
+  return google(`Tomorrow${timeText ? ` at ${timeText}` : ''}: ${eventTitle(a, type, who)}`, span({ date: day, time: '09:00' }).map((s, i) => i ? s.replace(/T.*/, 'T093000') : s), a.place);
 }
-function makeICS(a, type, now = new Date()) {
-  const esc = s => s.replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n'), title = eventTitle(a, type), [s, e] = span(a), day = a.time ? '' : ';VALUE=DATE';
+function makeICS(a, type, now = new Date(), who) {
+  const esc = s => s.replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n'), title = eventTitle(a, type, who), [s, e] = span(a), day = a.time ? '' : ';VALUE=DATE';
   const alarm = t => ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(title)}`, `TRIGGER:${t}`, 'END:VALARM'];
   const fold = line => { let out = '', size = 0; for (const c of line) { const n = new TextEncoder().encode(c).length; if (size + n > 74) { out += '\r\n '; size = 1; } out += c; size += n; } return out; };
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Doctor Visits//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT', `UID:${a.id}-${compact(at(a))}@doctor-visits`,
@@ -50,17 +54,20 @@ function makeICS(a, type, now = new Date()) {
 }
 function toCSV(data) {
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  return '\uFEFF' + [['Date', 'Time', 'Type', 'Doctor', 'Place', 'Reason for Visit/Notes'], ...[...data.visits].sort(newest).map(a =>
-    [a.date, a.time, data.types.find(t => t.id === a.typeId)?.name, a.doctor, a.place, a.note])].map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
+  return '\uFEFF' + [['Date', 'Time', 'Family member', 'Type', 'Doctor', 'Place', 'Reason for Visit/Notes'], ...[...data.visits].sort(newest).map(a => {
+    const type = data.types.find(t => t.id === a.typeId);
+    return [a.date, a.time, ownerOf(data, type).name, type.name, a.doctor, a.place, a.note]; })].map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
 }
 function readBackup(text) {
   const bad = () => { throw new Error('That file isn’t a backup from this app.'); };
   let d; try { d = JSON.parse(text); } catch { bad(); }
   if (d?.format !== 'doctor-visits-backup' || ![d.types, d.visits].every(Array.isArray)) bad();
   const str = s => typeof s === 'string', ids = new Set(d.types.map(t => t.id));
-  const good = d.types.every(t => [t.id, t.name, t.doctor, t.phone, t.place].every(str) && (t.places == null || (Array.isArray(t.places) && t.places.every(str))) && (t.phones == null || (Array.isArray(t.phones) && t.phones.every(str))) && (t.hours == null || str(t.hours)))
+  const people = d.people ?? [firstPerson()], members = new Set(Array.isArray(people) ? people.map(p => p?.id) : []);
+  const good = members.size && members.size === people.length && people.every(p => str(p?.id) && str(p.name))
+    && d.types.every(t => (t.personId == null || members.has(t.personId)) && [t.id, t.name, t.doctor, t.phone, t.place].every(str) && (t.places == null || (Array.isArray(t.places) && t.places.every(str))) && (t.phones == null || (Array.isArray(t.phones) && t.phones.every(str))) && (t.hours == null || str(t.hours)))
     && d.visits.every(a => [a.id, a.doctor, a.place, a.note].every(str) && ids.has(a.typeId) && validDate(a.date) && validTime(a.time) && (a.photo == null || str(a.photo)));
   if (!good) throw new Error('That backup is damaged, so nothing was changed.');
-  return { version: 1, types: d.types, visits: d.visits, allName: str(d.allName) ? d.allName.slice(0, 30) : '' };
+  return { version: 1, people, types: d.types, visits: d.visits, allName: str(d.allName) ? d.allName.slice(0, 30) : '' };
 }
-if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace, phoneAt, mainPhoneLabel };
+if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace, phoneAt, mainPhoneLabel, firstPerson, ownerOf };
