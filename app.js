@@ -37,20 +37,22 @@ function pickType(id) { typeId = id; localStorage.setItem(TAB, id); draw(); }
 // Picture picker for a form. Nothing is stored until the form is saved.
 function photoField(id) {
   let kept = id || null, fresh = null, turn = 0, busy = false;
-  const img = el('img', { alt: 'Chosen picture', hidden: true }), file = el('input', { type: 'file', accept: 'image/*', hidden: true }), note = el('p', { className: 'error', role: 'alert' });
-  const pick = button('Add picture', () => file.click()), remove = button('Remove', () => { turn++; kept = fresh = null; busy = false; show(null); }, 'danger');
-  const show = url => { img.hidden = !url; if (url) img.src = url; pick.textContent = kept || fresh ? 'Change picture' : 'Add picture'; remove.hidden = !(kept || fresh); };
+  const img = el('img', { alt: 'Chosen picture', hidden: true }), file = el('input', { type: 'file', accept: 'image/*', hidden: true }),
+    camera = el('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true }), note = el('p', { className: 'error', role: 'alert' });
+  // Two buttons, because newer Android phones offer only the gallery for a plain picture input.
+  const snap = button('Take photo', () => camera.click()), pick = button('Choose picture', () => file.click()), remove = button('Remove', () => { turn++; kept = fresh = null; busy = false; show(null); }, 'danger');
+  const show = url => { img.hidden = !url; if (url) img.src = url; pick.textContent = 'Choose picture'; remove.hidden = !(kept || fresh); };
   show(null);
   if (kept) { const t = turn; thumbURL(kept).then(u => { if (t === turn) show(u); }); }
-  file.onchange = async () => {
-    const f = file.files[0]; file.value = '';
+  file.onchange = camera.onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
     if (!f) return;
     const t = ++turn; busy = true; note.textContent = ''; pick.textContent = 'Preparing…';
     try { const p = await shrinkPhoto(f); if (t !== turn) return; fresh = p; show(jpegURL(p.thumb)); }
-    catch { if (t !== turn) return; note.textContent = 'That picture couldn’t be opened. Try another one.'; pick.textContent = kept || fresh ? 'Change picture' : 'Add picture'; }
+    catch { if (t !== turn) return; note.textContent = 'That picture couldn’t be opened. Try another one.'; pick.textContent = 'Choose picture'; }
     busy = false;
   };
-  return { node: el('div', { className: 'photo' }, 'Picture (optional)', el('div', {}, img, pick, remove), file, note), get kept() { return kept; }, get fresh() { return fresh; }, get busy() { return busy; } };
+  return { node: el('div', { className: 'photo' }, 'Picture (optional)', el('div', {}, img, snap, pick, remove), file, camera, note), get kept() { return kept; }, get fresh() { return fresh; }, get busy() { return busy; } };
 }
 function thumb(id, text) {
   const img = el('img', { alt: '' });
