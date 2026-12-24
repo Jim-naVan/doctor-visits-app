@@ -9,6 +9,9 @@ const STARTERS = ['Primary care', 'Dentist', 'Eye doctor', 'Gastroenterologist',
 
 // A doctor can have several addresses. Records from before that have a single "place".
 const placesOf = t => t.places || (t.place ? [t.place] : []);
+// Each address can have its own phone, kept at the same position in "phones". "phone" is the main one.
+const phoneAt = (t, place) => t.phones?.[placesOf(t).indexOf(place)] || '';
+const mainPhoneLabel = t => t.phones?.some(Boolean) ? 'Main phone' : 'Phone';
 // With several locations nothing is assumed, so a wrong address can't slip into an appointment.
 const usualPlace = t => { const p = placesOf(t); return p.length === 1 ? p[0] : ''; };
 
@@ -55,9 +58,9 @@ function readBackup(text) {
   let d; try { d = JSON.parse(text); } catch { bad(); }
   if (d?.format !== 'doctor-visits-backup' || ![d.types, d.visits].every(Array.isArray)) bad();
   const str = s => typeof s === 'string', ids = new Set(d.types.map(t => t.id));
-  const good = d.types.every(t => [t.id, t.name, t.doctor, t.phone, t.place].every(str) && (t.places == null || (Array.isArray(t.places) && t.places.every(str))) && (t.hours == null || str(t.hours)))
+  const good = d.types.every(t => [t.id, t.name, t.doctor, t.phone, t.place].every(str) && (t.places == null || (Array.isArray(t.places) && t.places.every(str))) && (t.phones == null || (Array.isArray(t.phones) && t.phones.every(str))) && (t.hours == null || str(t.hours)))
     && d.visits.every(a => [a.id, a.doctor, a.place, a.note].every(str) && ids.has(a.typeId) && validDate(a.date) && validTime(a.time) && (a.photo == null || str(a.photo)));
   if (!good) throw new Error('That backup is damaged, so nothing was changed.');
   return { version: 1, types: d.types, visits: d.visits, allName: str(d.allName) ? d.allName.slice(0, 30) : '' };
 }
-if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace };
+if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace, phoneAt, mainPhoneLabel };

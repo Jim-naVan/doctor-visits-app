@@ -115,28 +115,41 @@ const whenText = a => `${toDate(a.date).toLocaleDateString(undefined, { weekday:
 const typeOf = a => data.types.find(t => t.id === a.typeId);
 const telHref = p => 'tel:' + p.replace(/[^\d+,;*#]/g, '');
 
+const telLink = p => el('a', { href: telHref(p), textContent: p });
+
 function typeForm(type) {
   const list = el('div'), inputs = [];
-  const addPlace = (value = '') => {
-    const input = el('input', { ...LINE, value, placeholder: 'Office name or address' });
-    inputs.push(input); list.append(el('label', {}, `Address ${inputs.length} (optional)`, input)); return input;
+  const addPlace = (value = '', number = '') => {
+    const input = el('input', { ...LINE, value, placeholder: 'Office name or address' }), phone = el('input', { ...LINE, type: 'tel', value: number });
+    inputs.push({ input, phone }); const n = inputs.length;
+    list.append(el('label', {}, `Address ${n} (optional)`, input));
+    if (n > 1 || number) list.append(el('label', {}, `Phone for address ${n} (optional)`, phone)); // the first one normally uses the main phone
+    return input;
   };
-  (type && placesOf(type).length ? placesOf(type) : ['']).forEach(p => addPlace(p));
-  const more = el('div', { className: 'row' }, button('+ Add another address', () => addPlace().focus()));
+  (type && placesOf(type).length ? placesOf(type) : ['']).forEach(p => addPlace(p, type ? phoneAt(type, p) : ''));
+  const more = el('div', { className: 'row' }, button('+ Add another address and phone', () => addPlace().focus()));
   form(type ? `Edit ${type.name}` : 'Add a doctor or category', [
     ['name', 'Name', { value: type?.name || '', placeholder: 'For example, Dermatologist', maxLength: 40 }],
     ['doctor', 'Doctor’s name (optional)', { ...LINE, value: type?.doctor || '' }],
-    ['phone', 'Phone (optional)', { ...LINE, type: 'tel', value: type?.phone || '' }],
+    ['phone', 'Main phone (optional)', { ...LINE, type: 'tel', value: type?.phone || '' }],
     ['hours', 'Office hours and notes (optional)', { tag: 'textarea', rows: 3, maxLength: 2000, value: type?.hours || '', placeholder: 'For example, Mon to Fri 9 AM to 5 PM, closed Wed' }],
   ], v => {
     if (!v.name) return 'Enter a name.';
-    v.places = [...new Set(inputs.map(i => i.value.trim()).filter(Boolean))]; v.place = v.places[0] || '';
+    v.places = []; v.phones = [];
+    for (const [i, { input, phone }] of inputs.entries()) {
+      const place = input.value.trim(), number = phone.value.trim(), same = v.places.indexOf(place);
+      if (!place) { if (number) return `Enter address ${i + 1} for its phone number, or clear the number.`; continue; }
+      if (same < 0) { v.places.push(place); v.phones.push(number); }
+      else if (number && v.phones[same] && number !== v.phones[same]) return `Address ${i + 1} is listed twice with different phone numbers.`;
+      else v.phones[same] ||= number;
+    }
+    v.place = v.places[0] || '';
     const id = type?.id || newId();
     if (!change(d => { if (type) Object.assign(d.types.find(t => t.id === id), v); else d.types.push({ id, ...v }); })) return 'That could not be saved.';
     pickType(id); $('dialog').close();
   }, {
     nodes: [list, more],
-    intro: type ? 'Changes to the doctor or addresses apply to new appointments. Ones already saved stay as they are. To remove an address, clear it.' : 'It gets its own button at the top.',
+    intro: type ? 'Changes to the doctor or addresses apply to new appointments. Ones already saved stay as they are. To remove an address, clear it and its phone.' : 'It gets its own button at the top.',
     extra: type ? [el('div', { className: 'row' }, button(`Delete ${type.name}`, () => {
       const n = data.visits.filter(a => a.typeId === type.id).length;
       if (!confirm(`Delete ${type.name}${n ? ` and its ${n} appointment${n > 1 ? 's' : ''}` : ''}?`)) return;
@@ -198,8 +211,9 @@ function visitForm(visit) {
 function openVisit(id) {
   const a = data.visits.find(a => a.id === id), type = typeOf(a), now = new Date(), stamp = `${a.date} ${a.time}`;
   const line = (label, text) => text && el('p', { className: 'fact' }, el('small', { textContent: label }), text);
+  const call = (label, p) => p && el('p', { className: 'fact' }, el('small', { textContent: label }), telLink(p));
   const box = [el('h2', { textContent: type.name }), el('p', { className: 'when', textContent: whenText(a) }), line('Doctor', a.doctor), line('Where', a.place),
-    type.phone && el('p', { className: 'fact' }, el('small', { textContent: 'Phone' }), el('a', { href: telHref(type.phone), textContent: type.phone })), line('Office hours and notes', type.hours), line('Reason for visit / notes', a.note)];
+    call('Phone for this location', phoneAt(type, a.place)), call(mainPhoneLabel(type), type.phone), line('Office hours and notes', type.hours), line('Reason for visit / notes', a.note)];
   if (a.photo) box.push(thumb(a.photo, `${type.name}, ${whenText(a)}`));
   if (isUpcoming(a, now)) {
     const mark = () => change(d => { d.visits.find(x => x.id === id).added = stamp; });
@@ -224,8 +238,8 @@ function draw() {
   $('tabs').replaceChildren(tab('all', data.allName || 'All', !type), ...data.types.map(t => tab(t.id, t.name, t === type)), button('+ Add', () => typeForm(), 'add'));
   const add = button('Add appointment', () => visitForm(), 'primary');
   if (type) $('head').replaceChildren(el('h1', { textContent: type.name }),
-    ...[type.doctor && el('p', { className: 'muted', textContent: type.doctor }), type.phone && el('p', { className: 'muted' }, el('a', { href: telHref(type.phone), textContent: type.phone })),
-      ...placesOf(type).map(p => el('p', { className: 'muted', textContent: p })), type.hours && el('p', { className: 'fact' }, el('small', { textContent: 'Office hours and notes' }), type.hours)].filter(Boolean),
+    ...[type.doctor && el('p', { className: 'muted', textContent: type.doctor }), type.phone && el('p', { className: 'muted' }, type.phones?.some(Boolean) && 'Main phone: ', telLink(type.phone)),
+      ...placesOf(type).map(p => el('p', { className: 'muted' }, p, phoneAt(type, p) && el('br'), phoneAt(type, p) && telLink(phoneAt(type, p)))), type.hours && el('p', { className: 'fact' }, el('small', { textContent: 'Office hours and notes' }), type.hours)].filter(Boolean),
     el('div', { className: 'row' }, add), el('div', { className: 'row' }, button('Rename or edit', () => typeForm(type))));
   else $('head').replaceChildren(el('h1', { textContent: data.allName || 'Doctor Visits' }),
     el('div', { className: 'row' }, data.types.length ? add : button('Add a doctor or category', () => typeForm(), 'primary')), el('div', { className: 'row' }, button(`Rename “${data.allName || 'All'}”`, renameAll)));
