@@ -31,3 +31,8 @@ button:disabled{opacity:.5}
 .when{font-size:18px;font-weight:600;margin:4px 0 0}.fact{margin:12px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.fact small{display:block;color:var(--muted);font-size:14px}a{color:inherit}.note{white-space:pre-wrap}
 td .tag{display:block;width:fit-content;margin-bottom:4px}td b{display:block}
 .chips button{display:block;width:100%;margin-top:8px;text-align:left;overflow-wrap:anywhere}
+/* History rows alternate light blue and white */
+:root{--stripe:#e3f0fd}@media(prefers-color-scheme:dark){:root{--stripe:#1c2b3b}}
+#history table{width:calc(100% + 16px);margin:0 -8px}
+#history tbody tr:nth-child(odd) td{background:var(--stripe)}
+#history th:first-child,#history td:first-child{padding-left:8px}#history th:last-child,#history td:last-child{padding-right:8px}
