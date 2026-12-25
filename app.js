@@ -33,12 +33,11 @@ function change(fn) {
   problem(''); draw(); return true;
 }
 const person = () => data.people.find(p => p.id === personId) || data.people[0];
-// The primary doctor is recognized by name ("Primary care", "Primary Doctor", "PCP") and kept apart from the sorted list.
-const primaryIn = list => list.find(t => /^\s*(primary|pcp)\b/i.test(t.name));
-const typesFor = p => {
-  const list = data.types.filter(t => ownerOf(data, t).id === p.id).sort(byName), first = primaryIn(list);
-  return first ? [first, ...list.filter(t => t !== first)] : list;
-};
+// The primary doctor and pharmacy are recognized by name ("Primary care", "PCP", "CVS Pharmacy") and stay on screen as buttons, apart from the sorted list.
+const PINNED = [/^\s*(primary|pcp)\b/i, /\bpharmac(y|ies|ist)\b/i];
+const pinRank = t => { const i = PINNED.findIndex(r => r.test(t.name)); return i < 0 ? PINNED.length : i; };
+const isPinned = t => pinRank(t) < PINNED.length;
+const typesFor = p => data.types.filter(t => ownerOf(data, t).id === p.id).sort((a, b) => pinRank(a) - pinRank(b) || byName(a, b));
 const whoFor = type => data.people.length > 1 ? ownerOf(data, type).name : ''; // only worth saying when there are several members
 function pickPerson(id) { personId = id; localStorage.setItem(WHO, id); pickType('all'); }
 function pickType(id) { typeId = id; localStorage.setItem(TAB, id); draw(); }
@@ -278,15 +277,15 @@ function openVisit(id) {
 // The category list is built once and only its options change, so it keeps its place while in use.
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
 const picker = el('select', { onchange: () => pickType(picker.value) });
-const mainDoctor = button('', () => pickType(mainDoctor.value));
-$('tabs').before(el('div', { className: 'main-doctor' }, mainDoctor));
+const pins = el('div', { className: 'pins' });
+$('tabs').before(pins);
 $('tabs').append(el('label', {}, 'Category', picker), button('+ Add', () => typeForm(), 'add'));
 function drawPicker(list, chosen) {
-  const first = primaryIn(list), on = !!first && first.id === chosen;
-  mainDoctor.parentNode.hidden = !first;
-  if (first) { mainDoctor.value = first.id; mainDoctor.textContent = first.name; mainDoctor.className = on ? 'primary' : ''; mainDoctor.setAttribute('aria-pressed', on); }
+  const pinned = list.filter(isPinned), on = pinned.some(t => t.id === chosen);
+  pins.hidden = !pinned.length;
+  pins.replaceChildren(...pinned.map(t => { const b = button(t.name, () => pickType(t.id), t.id === chosen ? 'primary' : ''); b.setAttribute('aria-pressed', t.id === chosen); return b; }));
   picker.replaceChildren(...(on ? [el('option', { value: '', textContent: 'Choose…', disabled: true })] : []),
-    ...[{ id: 'all', name: data.allName || 'All' }, ...list.filter(t => t !== first)].map(x => el('option', { value: x.id, textContent: x.name })));
+    ...[{ id: 'all', name: data.allName || 'All' }, ...list.filter(t => !isPinned(t))].map(x => el('option', { value: x.id, textContent: x.name })));
   picker.value = on ? '' : chosen;
 }
 
