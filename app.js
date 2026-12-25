@@ -33,7 +33,12 @@ function change(fn) {
   problem(''); draw(); return true;
 }
 const person = () => data.people.find(p => p.id === personId) || data.people[0];
-const typesFor = p => data.types.filter(t => ownerOf(data, t).id === p.id).sort(byName);
+// The primary doctor is recognized by name ("Primary care", "Primary Doctor", "PCP") and kept apart from the sorted list.
+const primaryIn = list => list.find(t => /^\s*(primary|pcp)\b/i.test(t.name));
+const typesFor = p => {
+  const list = data.types.filter(t => ownerOf(data, t).id === p.id).sort(byName), first = primaryIn(list);
+  return first ? [first, ...list.filter(t => t !== first)] : list;
+};
 const whoFor = type => data.people.length > 1 ? ownerOf(data, type).name : ''; // only worth saying when there are several members
 function pickPerson(id) { personId = id; localStorage.setItem(WHO, id); pickType('all'); }
 function pickType(id) { typeId = id; localStorage.setItem(TAB, id); draw(); }
@@ -273,10 +278,16 @@ function openVisit(id) {
 // The category list is built once and only its options change, so it keeps its place while in use.
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
 const picker = el('select', { onchange: () => pickType(picker.value) });
+const mainDoctor = button('', () => pickType(mainDoctor.value));
+$('tabs').before(el('div', { className: 'main-doctor' }, mainDoctor));
 $('tabs').append(el('label', {}, 'Category', picker), button('+ Add', () => typeForm(), 'add'));
 function drawPicker(list, chosen) {
-  picker.replaceChildren(...[{ id: 'all', name: data.allName || 'All' }, ...list].map(x => el('option', { value: x.id, textContent: x.name })));
-  picker.value = chosen;
+  const first = primaryIn(list), on = !!first && first.id === chosen;
+  mainDoctor.parentNode.hidden = !first;
+  if (first) { mainDoctor.value = first.id; mainDoctor.textContent = first.name; mainDoctor.className = on ? 'primary' : ''; mainDoctor.setAttribute('aria-pressed', on); }
+  picker.replaceChildren(...(on ? [el('option', { value: '', textContent: 'Choose…', disabled: true })] : []),
+    ...[{ id: 'all', name: data.allName || 'All' }, ...list.filter(t => t !== first)].map(x => el('option', { value: x.id, textContent: x.name })));
+  picker.value = on ? '' : chosen;
 }
 
 function draw() {
