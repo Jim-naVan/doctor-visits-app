@@ -33,7 +33,7 @@ function change(fn) {
   problem(''); draw(); return true;
 }
 const person = () => data.people.find(p => p.id === personId) || data.people[0];
-const typesFor = p => data.types.filter(t => ownerOf(data, t).id === p.id);
+const typesFor = p => data.types.filter(t => ownerOf(data, t).id === p.id).sort(byName);
 const whoFor = type => data.people.length > 1 ? ownerOf(data, type).name : ''; // only worth saying when there are several members
 function pickPerson(id) { personId = id; localStorage.setItem(WHO, id); pickType('all'); }
 function pickType(id) { typeId = id; localStorage.setItem(TAB, id); draw(); }
@@ -158,7 +158,7 @@ function typeForm(type) {
     pickType(id); $('dialog').close();
   }, {
     nodes: [list, more],
-    intro: type ? 'Changes to the doctor or addresses apply to new appointments. Ones already saved stay as they are. To remove an address, clear it and its phone.' : data.people.length > 1 ? `It gets its own button for ${person().name}. Other family members don’t get it.` : 'It gets its own button at the top.',
+    intro: type ? 'Changes to the doctor or addresses apply to new appointments. Ones already saved stay as they are. To remove an address, clear it and its phone.' : data.people.length > 1 ? `It’s added to the Category list for ${person().name}. Other family members don’t get it.` : 'It’s added to the Category list at the top.',
     extra: type ? [data.people.length > 1 && el('div', { className: 'row' }, button('Move to another family member', () => moveForm(type))), el('div', { className: 'row' }, button(`Delete ${type.name}`, () => {
       const n = data.visits.filter(a => a.typeId === type.id).length;
       if (!confirm(`Delete ${type.name}${n ? ` and its ${n} appointment${n > 1 ? 's' : ''}` : ''}?`)) return;
@@ -196,10 +196,10 @@ function personForm(p) {
   });
 }
 function renameAll() {
-  form('Rename this button', [['name', 'Name', { value: data.allName || 'All', maxLength: 30 }]], v => {
+  form(`Rename “${data.allName || 'All'}”`, [['name', 'Name', { value: data.allName || 'All', maxLength: 30 }]], v => {
     if (!change(d => { d.allName = v.name === 'All' ? '' : v.name; })) return 'That could not be saved.';
     $('dialog').close();
-  }, { intro: 'This is the button that shows every appointment together. The name is the same for every family member. Leave it blank to go back to “All”.' });
+  }, { intro: 'This is the choice that shows every appointment together. It’s always first in the Category list. The name is the same for every family member. Leave it blank to go back to “All”.' });
 }
 function visitForm(visit) {
   const own = typesFor(visit ? ownerOf(data, typeOf(visit)) : person()), start = visit ? typeOf(visit) : own.find(t => t.id === typeId) || own[0], who = whoFor(start);
@@ -270,11 +270,20 @@ function openVisit(id) {
   $('dialog').scrollTop = 0;
 }
 
+// The category list is built once and only its options change, so it keeps its place while in use.
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+const picker = el('select', { onchange: () => pickType(picker.value) });
+$('tabs').append(el('label', {}, 'Category', picker), button('+ Add', () => typeForm(), 'add'));
+function drawPicker(list, chosen) {
+  picker.replaceChildren(...[{ id: 'all', name: data.allName || 'All' }, ...list].map(x => el('option', { value: x.id, textContent: x.name })));
+  picker.value = chosen;
+}
+
 function draw() {
   const who = person(), own = typesFor(who), type = own.find(t => t.id === typeId) || null, now = new Date(); // null means the All view
-  const tab = (id, name, on, pick = pickType) => { const b = button(name, () => pick(id), on ? 'primary' : ''); b.setAttribute('aria-pressed', on); return b; };
-  $('people').replaceChildren(...data.people.map(p => tab(p.id, p.name, p === who, pickPerson)), button('+ Family member', () => personForm(), 'add'));
-  $('tabs').replaceChildren(tab('all', data.allName || 'All', !type), ...own.map(t => tab(t.id, t.name, t === type)), button('+ Add', () => typeForm(), 'add'));
+  const tab = (id, name, on) => { const b = button(name, () => pickPerson(id), on ? 'primary' : ''); b.setAttribute('aria-pressed', on); return b; };
+  $('people').replaceChildren(...data.people.map(p => tab(p.id, p.name, p === who)), button('+ Family member', () => personForm(), 'add'));
+  drawPicker(own, type?.id || 'all');
   const add = button('Add appointment', () => visitForm(), 'primary');
   if (type) $('head').replaceChildren(el('h1', { textContent: type.name }),
     ...[type.doctor && el('p', { className: 'muted', textContent: type.doctor }), type.phone && el('p', { className: 'muted' }, type.phones?.some(Boolean) && 'Main phone: ', telLink(type.phone)),
