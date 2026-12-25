@@ -177,6 +177,17 @@ function moveForm(type) {
     pickPerson(v.to); pickType(type.id); $('dialog').close();
   }, { saveLabel: 'Move', intro: `This moves ${type.name} from ${from.name}, with the doctor’s details, ${n} appointment${n === 1 ? '' : 's'} and any pictures. Events already in your calendar don’t change.` });
 }
+// Buttons that move a member's tab right away, with the current order shown below them.
+function orderButtons(id) {
+  const order = el('p', { className: 'muted', role: 'status' }), move = step => { if (change(d => movePerson(d, id, step))) show(); };
+  const left = button('← Move left', () => move(-1)), right = button('Move right →', () => move(1));
+  const show = () => {
+    const i = data.people.findIndex(p => p.id === id);
+    left.disabled = i === 0; right.disabled = i === data.people.length - 1;
+    order.replaceChildren('Tab order: ', ...data.people.flatMap((p, n) => [n ? ', ' : '', p.id === id ? el('b', { textContent: p.name }) : p.name]));
+  };
+  show(); return el('div', {}, el('h3', { textContent: 'Move this tab' }), el('div', { className: 'row' }, left, right), order);
+}
 function personForm(p) {
   const from = person();
   form(p ? `Edit ${p.name}` : 'Add a family member', [['name', 'Name', { ...LINE, value: p?.name || '', placeholder: 'For example, Mom', maxLength: 30 }]], v => {
@@ -192,7 +203,7 @@ function personForm(p) {
     $('dialog').close();
   }, {
     intro: p ? 'This is the name on the tab at the top.' : `They get their own tab with the same categories as ${from.name}, ready for their own doctors and appointments. You can add more categories there.`,
-    extra: p && data.people.length > 1 ? [el('div', { className: 'row' }, button(`Delete ${p.name}`, () => {
+    extra: p && data.people.length > 1 ? [orderButtons(p.id), el('div', { className: 'row' }, button(`Delete ${p.name}`, () => {
       const ids = new Set(typesFor(p).map(t => t.id)), n = data.visits.filter(a => ids.has(a.typeId)).length;
       if (!confirm(`Delete ${p.name}, including all their doctors and ${n} appointment${n === 1 ? '' : 's'}? This can’t be undone.`)) return;
       if (change(d => { d.people = d.people.filter(x => x.id !== p.id); d.types = d.types.filter(t => !ids.has(t.id)); d.visits = d.visits.filter(a => !ids.has(a.typeId)); })) { $('dialog').close(); pickPerson(data.people[0].id); }

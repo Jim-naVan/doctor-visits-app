@@ -30,6 +30,14 @@ function typingPhone(s) {
 const firstPerson = () => ({ id: 'me', name: 'Me' });
 const ownerOf = (d, t) => d.people.find(p => p.id === t.personId) || d.people[0];
 
+// Moves a member's tab one place. Categories without a personId go by "first member", so they are tied to their owner before the order changes.
+function movePerson(d, id, step) {
+  const i = d.people.findIndex(p => p.id === id), j = i + step;
+  if (i < 0 || j < 0 || j >= d.people.length) return;
+  for (const t of d.types) t.personId = ownerOf(d, t).id;
+  [d.people[i], d.people[j]] = [d.people[j], d.people[i]];
+}
+
 // A doctor can have several addresses. Records from before that have a single "place".
 const placesOf = t => t.places || (t.place ? [t.place] : []);
 // Each address can have its own phone, kept at the same position in "phones". "phone" is the main one.
@@ -103,4 +111,4 @@ function readBackup(text) {
   if (!good) throw new Error('That backup is damaged, so nothing was changed.');
   return { version: 1, people, types: d.types, visits: d.visits, allName: str(d.allName) ? d.allName.slice(0, 30) : '' };
 }
-if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace, phoneAt, mainPhoneLabel, firstPerson, ownerOf, moveType, formatPhone, typingPhone };
+if (typeof module !== 'undefined') module.exports = { iso, toDate, validDate, validTime, addDays, STARTERS, newest, isUpcoming, span, googleVisit, googleDayBefore, makeICS, toCSV, readBackup, placesOf, usualPlace, phoneAt, mainPhoneLabel, firstPerson, ownerOf, movePerson, moveType, formatPhone, typingPhone };
